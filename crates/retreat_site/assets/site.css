@@ -661,3 +661,95 @@ a:focus-visible {
 .item-attributes__value {
   margin: 0;
 }
+
+/* Marketplace (build step 6): listing cards (marketplace and game page), the viewer's balance line, the
+   inventory's "List for sale" and listed-item forms. */
+.listing-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.listing-card .item-card__name,
+.listing-card .item-attributes {
+  margin: 0;
+}
+
+.listing-card__game {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.listing-card__price {
+  margin: 0;
+  font-size: var(--font-size-section-title);
+  font-weight: var(--font-weight-bold);
+}
+
+.listing-card__seller {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.listing-card__form {
+  margin: auto 0 0;
+}
+
+.listing-card__button {
+  width: 100%;
+  text-align: center;
+}
+
+.market-balance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+}
+
+.market-balance__amount {
+  color: var(--color-text);
+  font-weight: var(--font-weight-bold);
+}
+
+.list-form {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3) 0 0;
+  border-top: var(--size-border) solid var(--color-border);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.list-form__label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.list-form__row {
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-grid-fraction)) auto;
+  gap: var(--space-2);
+}
+
+.list-form__listed {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.list-form__amount {
+  color: var(--color-text);
+  font-weight: var(--font-weight-bold);
+}
+
+.game-listings {
+  margin: var(--space-4) 0 0;
+}
+
+.game-listings__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

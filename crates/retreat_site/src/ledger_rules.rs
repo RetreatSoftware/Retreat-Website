@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::CommandError;
+use crate::market_rules::{REASON_TRADE_BUY, REASON_TRADE_FEE, REASON_TRADE_SALE, TX_KIND_TRADE};
 
 /// THE ledger environment of this service. Every transaction and entry is written in it, and every read
 /// filters on it. Test balances can never be converted (the database refuses a convertible test
@@ -126,6 +127,8 @@ pub fn format_delta(delta: i64, currency: &str) -> String {
 pub fn reason_label(reason: &str) -> String {
     match reason {
         REASON_TEST_FAUCET => "Test faucet".to_string(),
+        REASON_TRADE_BUY => "Marketplace purchase".to_string(),
+        REASON_TRADE_SALE => "Marketplace sale".to_string(),
         other => other.replace('_', " "),
     }
 }
@@ -298,6 +301,9 @@ fn check_transaction(tx: &TxFact, entries: &[&EntryFact]) -> Vec<String> {
                 tx.kind
             ));
         }
+        if tx.kind == TX_KIND_TRADE {
+            findings.extend(check_trade_transaction(id, entries));
+        }
         match balance_of(entries.iter().map(|entry| entry.delta)) {
             Some(0) => {}
             Some(sum) => findings.push(format!(
@@ -308,6 +314,38 @@ fn check_transaction(tx: &TxFact, entries: &[&EntryFact]) -> Vec<String> {
         }
     }
     findings
+}
+
+/// The shape of a marketplace buy (build step 6): exactly one negative `trade_buy` entry (the buyer) and one
+/// positive `trade_sale` entry (the seller, another account); any other entry must be a positive `trade_fee`
+/// (none in step 6; spec section 6 adds the fee later as such an entry, so this rule already allows it).
+fn check_trade_transaction(id: i64, entries: &[&EntryFact]) -> Vec<String> {
+    let buys: Vec<&&EntryFact> = entries
+        .iter()
+        .filter(|entry| entry.reason == REASON_TRADE_BUY)
+        .collect();
+    let sales: Vec<&&EntryFact> = entries
+        .iter()
+        .filter(|entry| entry.reason == REASON_TRADE_SALE)
+        .collect();
+    let others_are_fees = entries.iter().all(|entry| {
+        entry.reason == REASON_TRADE_BUY
+            || entry.reason == REASON_TRADE_SALE
+            || (entry.reason == REASON_TRADE_FEE && entry.delta > 0)
+    });
+    let shape_ok = match (buys.as_slice(), sales.as_slice()) {
+        ([buy], [sale]) => {
+            buy.delta < 0 && sale.delta > 0 && buy.account_id != sale.account_id && others_are_fees
+        }
+        _ => false,
+    };
+    if shape_ok {
+        Vec::new()
+    } else {
+        vec![format!(
+            "trade transaction {id} is not one trade_buy entry from the buyer and one trade_sale entry to another              account (plus only positive trade_fee entries)"
+        )]
+    }
 }
 
 /// The refusal of `site.owner.ledger_check` when the ledger is inconsistent: every finding, and what to do.
@@ -480,6 +518,29 @@ mod tests {
         let mut snapshot = consistent();
         snapshot.entries.push(entry(9, 10, -1, "trade_buy"));
         assert!(findings_of(&snapshot).contains("missing transaction 9"));
+    }
+
+    #[test]
+    fn a_trade_is_one_buy_from_the_buyer_and_one_sale_to_another_account() {
+        let mut snapshot = consistent();
+        snapshot.transactions.push(tx(7, "trade", "trade/5"));
+        snapshot.entries.push(entry(7, 11, -50, "trade_buy"));
+        snapshot.entries.push(entry(7, 10, 50, "trade_sale"));
+        snapshot.balance_view[1] = (10, 1340);
+        snapshot.balance_view[2] = (11, 650);
+        assert!(check_ledger_integrity("test", &snapshot).is_consistent());
+        let mut snapshot = consistent();
+        snapshot.transactions.push(tx(7, "trade", "trade/5"));
+        snapshot.entries.push(entry(7, 11, -50, "trade_buy"));
+        snapshot.entries.push(entry(7, 11, 50, "trade_sale"));
+        assert!(findings_of(&snapshot).contains("trade transaction 7 is not one trade_buy"));
+        let mut snapshot = consistent();
+        snapshot.transactions.push(tx(7, "trade", "trade/5"));
+        snapshot.entries.push(entry(7, 11, -50, "trade_sale"));
+        snapshot.entries.push(entry(7, 10, 50, "trade_buy"));
+        assert!(findings_of(&snapshot).contains("trade transaction 7 is not one trade_buy"));
+        assert_eq!(reason_label("trade_buy"), "Marketplace purchase");
+        assert_eq!(reason_label("trade_sale"), "Marketplace sale");
     }
 
     #[test]

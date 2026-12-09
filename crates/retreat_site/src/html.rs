@@ -4,7 +4,8 @@
 use crate::accounts::AccountSummary;
 use crate::commands::{
     CATALOG_COMMAND_ID, HOME_COMMAND_ID, INVENTORY_COMMAND_ID, LOGIN_PAGE_COMMAND_ID,
-    LOGOUT_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID, WALLET_COMMAND_ID, form_path_of, page_path_of,
+    LOGOUT_COMMAND_ID, MARKET_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID, TRADES_COMMAND_ID,
+    WALLET_COMMAND_ID, form_path_of, page_path_of,
 };
 use crate::config::SiteConfig;
 use crate::session_tokens::CSRF_FORM_FIELD;
@@ -91,15 +92,22 @@ pub fn render_site_header(config: &SiteConfig, viewer: &PageViewer) -> String {
     )
 }
 
-/// The header's links: `(command id, text)` pairs from the registry; the wallet and the inventory only when
-/// signed in (they need an account). The list is the one source; the nav re-flows with it.
+/// The header's links: `(command id, text)` pairs from the registry; the wallet, the inventory and the
+/// trade history only when signed in (they need an account). The list is the one source; the nav re-flows
+/// with it.
 pub fn site_nav_links(viewer: &PageViewer) -> Vec<(&'static str, &'static str)> {
-    let mut links = vec![(CATALOG_COMMAND_ID, "Games")];
+    let mut links = vec![(CATALOG_COMMAND_ID, "Games"), (MARKET_COMMAND_ID, "Market")];
     if viewer.account.is_some() {
         links.push((WALLET_COMMAND_ID, "Wallet"));
         links.push((INVENTORY_COMMAND_ID, "Inventory"));
+        links.push((TRADES_COMMAND_ID, "Trades"));
     }
     links
+}
+
+/// The permanent test-balance label (spec sections 4a and 7): on every page that shows a balance or a price.
+pub fn render_test_balance_label() -> &'static str {
+    "<span class=\"test-balance-label\" data-test-balance-label>Test balance</span>"
 }
 
 fn render_site_nav(viewer: &PageViewer) -> String {

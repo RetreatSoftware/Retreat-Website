@@ -5,18 +5,15 @@
 
 use crate::commands::{CommandError, FAUCET_COMMAND_ID, form_path_of};
 use crate::config::SiteConfig;
-use crate::html::{PageViewer, csrf_hidden_field, escape_html, render_page};
+use crate::html::{
+    PageViewer, csrf_hidden_field, escape_html, render_page, render_test_balance_label,
+};
 use crate::ledger_rules::{
     FAUCET_AMOUNT, FaucetStatus, WALLET_HISTORY_LIMIT, format_amount, format_delta, format_wait,
     reason_label,
 };
 use crate::pages::render_form_error;
 use crate::wallet::{WalletEntry, WalletView};
-
-/// The permanent test-balance label (spec sections 4a and 7).
-fn render_test_balance_label() -> &'static str {
-    "<span class=\"test-balance-label\" data-test-balance-label>Test balance</span>"
-}
 
 fn render_faucet_panel(config: &SiteConfig, viewer: &PageViewer, faucet: FaucetStatus) -> String {
     let amount = escape_html(&format_amount(FAUCET_AMOUNT, &config.currency_name));

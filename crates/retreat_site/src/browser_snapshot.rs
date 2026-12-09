@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Snapshot size in CSS pixels: a common desktop window.
+/// Snapshot size in CSS pixels: a common desktop window. A script may ask for a taller window
+/// (`snapshot <name> <height>`, at most `SNAPSHOT_MAX_HEIGHT`) to capture a long page whole.
 pub const SNAPSHOT_WIDTH: u32 = 1280;
 pub const SNAPSHOT_HEIGHT: u32 = 800;
+pub const SNAPSHOT_MAX_HEIGHT: u32 = 4000;
 /// A capture taking longer than this is killed and fails.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -51,8 +53,14 @@ pub fn find_browser() -> Result<PathBuf, String> {
         })
 }
 
-/// Loads `url` in a headless browser and writes a PNG of the window to `output_png`.
-pub fn capture_page_png(browser: &Path, url: &str, output_png: &Path) -> Result<(), String> {
+/// Loads `url` in a headless browser and writes a PNG of the window (`SNAPSHOT_WIDTH` x `height`) to
+/// `output_png`.
+pub fn capture_page_png(
+    browser: &Path,
+    url: &str,
+    output_png: &Path,
+    height: u32,
+) -> Result<(), String> {
     if let Some(folder) = output_png.parent() {
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
@@ -69,7 +77,7 @@ pub fn capture_page_png(browser: &Path, url: &str, output_png: &Path) -> Result<
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
-    let result = run_capture(browser, url, output_png, &profile_dir);
+    let result = run_capture(browser, url, output_png, &profile_dir, height);
     delete_profile(&profile_dir);
     result?;
     let size = std::fs::metadata(output_png)
@@ -89,6 +97,7 @@ fn run_capture(
     url: &str,
     output_png: &Path,
     profile_dir: &Path,
+    height: u32,
 ) -> Result<(), String> {
     let mut child = Command::new(browser)
         .arg("--headless=new")
@@ -97,7 +106,7 @@ fn run_capture(
         .arg("--no-default-browser-check")
         .arg("--disable-extensions")
         .arg(format!("--user-data-dir={}", profile_dir.display()))
-        .arg(format!("--window-size={SNAPSHOT_WIDTH},{SNAPSHOT_HEIGHT}"))
+        .arg(format!("--window-size={SNAPSHOT_WIDTH},{height}"))
         .arg(format!("--screenshot={}", output_png.display()))
         .arg(url)
         .stdin(Stdio::null())

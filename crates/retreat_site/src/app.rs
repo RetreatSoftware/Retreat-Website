@@ -12,7 +12,14 @@
 //! - `GET /wallet` the signed-in account's wallet (`site.wallet.open`): test balance, history, faucet
 //! - `POST /wallet/faucet` the faucet form (CSRF, signed in): claims, then 303 to the wallet
 //!   (`site.wallet.faucet`); a refusal shows the wallet with the error
-//! - `GET /inventory` the signed-in account's inventory (`site.inventory.open`): items by game, with state
+//! - `GET /inventory` the signed-in account's inventory (`site.inventory.open`): items by game, with state,
+//!   "List for sale" and cancel
+//! - `GET /market` the marketplace (`site.market.open`; query `q`, `game`, `type`: `site.market.filter`)
+//! - `GET /trades` the signed-in account's trade history (`site.trades.open`)
+//! - `POST /inventory/items/{item_id}/list` (field `price`), `POST /market/listings/{listing_id}/cancel`,
+//!   `POST /market/listings/{listing_id}/buy`: the marketplace forms (CSRF, signed in; `site.market.list`,
+//!   `site.market.cancel`, `site.market.buy`); success 303 to the inventory, a refusal shows the inventory
+//!   (list, cancel) or the marketplace (buy) with the error
 //! - `GET /builds/{*path}` static game build files (`game_builds.rs`, decision D7)
 //! - `POST /api/v1/game/verify-token` the game server API: `Authorization: Bearer <server key>`, body
 //!   `{"token", "idempotency_key"?}`; answers `{"result": "allow", "player_id"}` or
@@ -63,12 +70,13 @@ use crate::accounts::{
 };
 use crate::catalog_rules::{all_tags, apply_catalog_filter, parse_catalog_filter};
 use crate::commands::{
-    CATALOG_PATH, CommandAction, CommandError, ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED,
-    FAUCET_COMMAND_ID, GAME_PAGE_ROUTE, GAME_PLAY_ROUTE, HOME_COMMAND_ID, INVENTORY_COMMAND_ID,
-    ITEM_TYPES_PATH, ITEMS_CONSUME_PATH, ITEMS_GRANT_PATH, ITEMS_PATH, LOGIN_COMMAND_ID,
-    LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID,
-    VERIFY_TOKEN_PATH, WALLET_COMMAND_ID, form_path_of, game_page_path, game_play_path,
-    not_implemented_error, page_path_of, parse_command_line,
+    BUY_LISTING_ROUTE, CANCEL_LISTING_ROUTE, CATALOG_PATH, CommandAction, CommandError,
+    ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED, FAUCET_COMMAND_ID, GAME_PAGE_ROUTE,
+    GAME_PLAY_ROUTE, HOME_COMMAND_ID, INVENTORY_COMMAND_ID, ITEM_TYPES_PATH, ITEMS_CONSUME_PATH,
+    ITEMS_GRANT_PATH, ITEMS_PATH, LIST_ITEM_ROUTE, LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID,
+    LOGOUT_COMMAND_ID, MARKET_COMMAND_ID, MARKET_PATH, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID,
+    TRADES_COMMAND_ID, VERIFY_TOKEN_PATH, WALLET_COMMAND_ID, form_path_of, game_page_path,
+    game_play_path, not_implemented_error, page_path_of, parse_command_line,
 };
 use crate::config::SiteConfig;
 use crate::csrf::{CsrfToken, check_csrf, ensure_csrf_cookie};
@@ -78,7 +86,9 @@ use crate::game_access::{
     CreatedServerKey, RevokedServerKeys, VerifiedPlayer, issue_play_token, verify_play_token,
 };
 use crate::game_builds::{build_file_path, content_type_of, default_builds_dir};
-use crate::game_pages::{CatalogView, render_catalog_page, render_game_page, render_play_page};
+use crate::game_pages::{
+    CatalogView, GameListings, render_catalog_page, render_game_page, render_play_page,
+};
 use crate::game_rules::{
     ERROR_GAME_NOT_FOUND, ERROR_GAMES_FILE, ERROR_INVALID_CATALOG_FILTER, ERROR_INVALID_GAME,
     ERROR_INVALID_SLUG, ERROR_OPERATOR_ONLY, ERROR_OWNER_NOT_FOUND, ERROR_SERVER_KEY_MISSING,
@@ -101,6 +111,17 @@ use crate::items::{
 use crate::ledger_rules::{
     ERROR_FAUCET_ALREADY_CLAIMED, ERROR_LEDGER_INCONSISTENT, IntegrityReport,
 };
+use crate::market::{
+    CancelledListing, ListedItem, Purchase, buy_listing, cancel_listing, list_item,
+    load_open_listings, load_trade_history,
+};
+use crate::market_pages::{MarketView, filterable, render_market_page, render_trades_page};
+use crate::market_rules::{
+    ERROR_BUY_OWN_LISTING, ERROR_INSUFFICIENT_BALANCE, ERROR_INVALID_MARKET_FILTER,
+    ERROR_INVALID_MARKET_REQUEST, ERROR_INVALID_PRICE, ERROR_ITEM_NOT_TRADABLE,
+    ERROR_LISTING_CANCELLED, ERROR_LISTING_NOT_FOUND, ERROR_LISTING_NOT_YOURS, ERROR_LISTING_SOLD,
+    GAME_PAGE_LISTING_LIMIT, MARKET_PAGE_LIMIT, parse_id, parse_market_filter, parse_price,
+};
 use crate::owner_commands::owner_only_error;
 use crate::pages::{
     LogInFormState, SignUpFormState, render_error_page, render_home_page, render_login_page,
@@ -110,7 +131,7 @@ use crate::rate_limit::{AccountRateLimits, GameRateLimits};
 use crate::session_tokens::{
     CSRF_HEADER, SESSION_COOKIE, cookie_value, session_clear_cookie, session_set_cookie,
 };
-use crate::wallet::{claim_test_faucet, load_wallet};
+use crate::wallet::{claim_test_faucet, load_balance, load_wallet};
 use crate::wallet_pages::render_wallet_page;
 
 /// What every handler can read.
@@ -158,6 +179,11 @@ pub fn router(state: AppState) -> Router {
         .route(page_path_of(WALLET_COMMAND_ID), get(wallet_page))
         .route(form_path_of(FAUCET_COMMAND_ID), post(faucet_form))
         .route(page_path_of(INVENTORY_COMMAND_ID), get(inventory_page))
+        .route(page_path_of(MARKET_COMMAND_ID), get(market_page))
+        .route(page_path_of(TRADES_COMMAND_ID), get(trades_page))
+        .route(LIST_ITEM_ROUTE, post(list_form))
+        .route(CANCEL_LISTING_ROUTE, post(cancel_form))
+        .route(BUY_LISTING_ROUTE, post(buy_form))
         .route(ITEM_TYPES_PATH, post(item_types_api))
         .route(ITEMS_GRANT_PATH, post(items_grant_api))
         .route(ITEMS_CONSUME_PATH, post(items_consume_api))
@@ -248,21 +274,27 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_SERVER_KEY_MISSING
         | ERROR_SERVER_KEY_UNKNOWN
         | ERROR_SERVER_KEY_REVOKED => StatusCode::UNAUTHORIZED,
-        ERROR_OPERATOR_ONLY | ERROR_TOKEN_WRONG_GAME | ERROR_ITEM_NOT_OWNED => {
-            StatusCode::FORBIDDEN
-        }
+        ERROR_OPERATOR_ONLY
+        | ERROR_TOKEN_WRONG_GAME
+        | ERROR_ITEM_NOT_OWNED
+        | ERROR_LISTING_NOT_YOURS
+        | ERROR_BUY_OWN_LISTING => StatusCode::FORBIDDEN,
         ERROR_GAME_NOT_FOUND
         | ERROR_OWNER_NOT_FOUND
         | ERROR_PLAYER_UNKNOWN
-        | ERROR_ITEM_NOT_FOUND => StatusCode::NOT_FOUND,
+        | ERROR_ITEM_NOT_FOUND
+        | ERROR_LISTING_NOT_FOUND => StatusCode::NOT_FOUND,
         ERROR_EMAIL_TAKEN
         | ERROR_TOKEN_USED
         | ERROR_FAUCET_ALREADY_CLAIMED
         | ERROR_SCHEMA_VERSION_NOT_INCREASED
         | ERROR_ITEM_LISTED
         | ERROR_ITEM_CONSUMED
-        | ERROR_IDEMPOTENCY_KEY_REUSED => StatusCode::CONFLICT,
-        ERROR_ITEM_TYPE_NOT_DECLARED => StatusCode::UNPROCESSABLE_ENTITY,
+        | ERROR_IDEMPOTENCY_KEY_REUSED
+        | ERROR_LISTING_SOLD
+        | ERROR_LISTING_CANCELLED
+        | ERROR_INSUFFICIENT_BALANCE => StatusCode::CONFLICT,
+        ERROR_ITEM_TYPE_NOT_DECLARED | ERROR_ITEM_NOT_TRADABLE => StatusCode::UNPROCESSABLE_ENTITY,
         ERROR_LEDGER_INCONSISTENT => StatusCode::INTERNAL_SERVER_ERROR,
         ERROR_TOKEN_EXPIRED => StatusCode::GONE,
         ERROR_TOO_MANY_ATTEMPTS => StatusCode::TOO_MANY_REQUESTS,
@@ -271,7 +303,10 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_INVALID_GAME
         | ERROR_GAMES_FILE
         | ERROR_INVALID_CATALOG_FILTER
-        | ERROR_INVALID_ITEM_REQUEST => StatusCode::BAD_REQUEST,
+        | ERROR_INVALID_ITEM_REQUEST
+        | ERROR_INVALID_PRICE
+        | ERROR_INVALID_MARKET_REQUEST
+        | ERROR_INVALID_MARKET_FILTER => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -359,24 +394,56 @@ async fn catalog_page(
     }
 }
 
+/// The page viewer of a request and its account id (pages that act differently on the viewer's own
+/// listings need the id, which `PageViewer` does not carry).
+async fn load_viewer_with_id(
+    state: &AppState,
+    context: &RequestContext,
+) -> Result<(PageViewer, Option<i64>), CommandError> {
+    let account = signed_in_account(&state.pool, context.session_token.as_deref()).await?;
+    let account_id = account.as_ref().map(|account| account.id);
+    Ok((
+        PageViewer {
+            csrf_token: context.csrf.value.clone(),
+            account: account.map(|account| account.summary),
+        },
+        account_id,
+    ))
+}
+
+async fn load_game_page(
+    state: &AppState,
+    context: &RequestContext,
+    slug: &str,
+) -> Result<String, CommandError> {
+    let game = published_game(&state.pool, slug).await?;
+    let item_types = tradable_item_types(&state.pool, game.id).await?;
+    let listings = load_open_listings(
+        &state.pool,
+        Some(game.id),
+        Some(GAME_PAGE_LISTING_LIMIT as i64),
+    )
+    .await?;
+    let (viewer, viewer_account) = load_viewer_with_id(state, context).await?;
+    Ok(render_game_page(
+        &state.config,
+        &viewer,
+        &game,
+        &item_types,
+        &GameListings {
+            listings,
+            viewer_account,
+        },
+    ))
+}
+
 async fn game_page(
     State(state): State<AppState>,
     context: RequestContext,
     Path(slug): Path<String>,
 ) -> Response {
-    let loaded = match published_game(&state.pool, &slug).await {
-        Ok(game) => tradable_item_types(&state.pool, game.id)
-            .await
-            .map(|types| (game, types)),
-        Err(error) => Err(error),
-    };
-    match loaded {
-        Ok((game, item_types)) => {
-            page_for_viewer(&state, &context, StatusCode::OK, |viewer| {
-                render_game_page(&state.config, viewer, &game, &item_types)
-            })
-            .await
-        }
+    match load_game_page(&state, &context, &slug).await {
+        Ok(html) => (StatusCode::OK, Html(html)).into_response(),
         Err(error) => error_page(&state, &context, &error).await,
     }
 }
@@ -492,8 +559,14 @@ async fn faucet_form(
     }
 }
 
-async fn inventory_page(State(state): State<AppState>, context: RequestContext) -> Response {
-    let loaded = match require_account(&state, &context).await {
+/// The inventory page for the request's account, with `error` (a refused list or cancel) shown on it.
+async fn inventory_response(
+    state: &AppState,
+    context: &RequestContext,
+    status: StatusCode,
+    error: Option<&CommandError>,
+) -> Response {
+    let loaded = match require_account(state, context).await {
         Ok(account) => load_inventory(&state.pool, account.id)
             .await
             .map(|view| (account, view)),
@@ -505,15 +578,250 @@ async fn inventory_page(State(state): State<AppState>, context: RequestContext) 
                 csrf_token: context.csrf.value.clone(),
                 account: Some(account.summary),
             };
-            let html = render_inventory_page(&state.config, &viewer, &view);
-            let mut response = (StatusCode::OK, Html(html)).into_response();
-            response
-                .headers_mut()
-                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            response
+            let html = render_inventory_page(&state.config, &viewer, &view, error);
+            no_store_page(status, html)
+        }
+        Err(load_error) => error_page(state, context, &load_error).await,
+    }
+}
+
+/// An HTML page that must not be cached (it shows the account's own items, balance or trades).
+fn no_store_page(status: StatusCode, html: String) -> Response {
+    let mut response = (status, Html(html)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn inventory_page(State(state): State<AppState>, context: RequestContext) -> Response {
+    inventory_response(&state, &context, StatusCode::OK, None).await
+}
+
+/// The marketplace view of a query string (`market_rules::parse_market_filter`) for a viewer: the matching
+/// open listings (newest first, at most `MARKET_PAGE_LIMIT`), the filter options, the viewer's balance.
+pub async fn load_market_view(
+    state: &AppState,
+    viewer_account: Option<i64>,
+    query: &str,
+) -> Result<MarketView, CommandError> {
+    let filter = parse_market_filter(query)?;
+    let open = load_open_listings(&state.pool, None, None).await?;
+    let mut games: Vec<(String, String)> = Vec::new();
+    let mut item_types: Vec<(String, String)> = Vec::new();
+    for listing in &open {
+        let game = (listing.game_slug.clone(), listing.game_title.clone());
+        if !games.contains(&game) {
+            games.push(game);
+        }
+        let item_type = (listing.type_key.clone(), listing.type_name.clone());
+        if !item_types.iter().any(|(key, _)| *key == item_type.0) {
+            item_types.push(item_type);
+        }
+    }
+    games.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    item_types.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    let matching: Vec<_> = open
+        .into_iter()
+        .filter(|listing| filter.matches(&filterable(listing)))
+        .collect();
+    let viewer_balance = match viewer_account {
+        Some(account) => Some(load_balance(&state.pool, account).await?),
+        None => None,
+    };
+    Ok(MarketView {
+        matching: matching.len(),
+        shown: matching.into_iter().take(MARKET_PAGE_LIMIT).collect(),
+        filter,
+        games,
+        item_types,
+        viewer_account,
+        viewer_balance,
+    })
+}
+
+/// The marketplace page for the request, filtered by `query`, with `error` (a refused buy) shown on it.
+async fn market_response(
+    state: &AppState,
+    context: &RequestContext,
+    query: &str,
+    status: StatusCode,
+    error: Option<&CommandError>,
+) -> Response {
+    let loaded = match load_viewer_with_id(state, context).await {
+        Ok((viewer, account)) => load_market_view(state, account, query)
+            .await
+            .map(|view| (viewer, view)),
+        Err(error) => Err(error),
+    };
+    match loaded {
+        Ok((viewer, view)) => no_store_page(
+            status,
+            render_market_page(&state.config, &viewer, &view, error),
+        ),
+        Err(load_error) => error_page(state, context, &load_error).await,
+    }
+}
+
+async fn market_page(
+    State(state): State<AppState>,
+    context: RequestContext,
+    RawQuery(query): RawQuery,
+) -> Response {
+    market_response(
+        &state,
+        &context,
+        query.as_deref().unwrap_or(""),
+        StatusCode::OK,
+        None,
+    )
+    .await
+}
+
+async fn trades_page(State(state): State<AppState>, context: RequestContext) -> Response {
+    let loaded = match require_account(&state, &context).await {
+        Ok(account) => load_trade_history(&state.pool, account.id)
+            .await
+            .map(|trades| (account, trades)),
+        Err(error) => Err(error),
+    };
+    match loaded {
+        Ok((account, trades)) => {
+            let viewer = PageViewer {
+                csrf_token: context.csrf.value.clone(),
+                account: Some(account.summary),
+            };
+            no_store_page(
+                StatusCode::OK,
+                render_trades_page(&state.config, &viewer, &trades),
+            )
         }
         Err(error) => error_page(&state, &context, &error).await,
     }
+}
+
+/// Fields of the list form.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ListForm {
+    #[serde(default)]
+    pub csrf_token: String,
+    #[serde(default)]
+    pub price: String,
+}
+
+/// Fields of the cancel and buy forms.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MarketActionForm {
+    #[serde(default)]
+    pub csrf_token: String,
+}
+
+/// 303 to the inventory: where every marketplace form goes on success.
+fn redirect_to_inventory() -> Response {
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    response.headers_mut().insert(
+        LOCATION,
+        HeaderValue::from_static(page_path_of(INVENTORY_COMMAND_ID)),
+    );
+    response
+}
+
+/// Runs a marketplace form: CSRF, then the signed-in account, then `action`.
+async fn run_market_form<F, Fut, T>(
+    state: &AppState,
+    context: &RequestContext,
+    csrf_token: &str,
+    action: F,
+) -> Result<T, CommandError>
+where
+    F: FnOnce(i64) -> Fut,
+    Fut: std::future::Future<Output = Result<T, CommandError>>,
+{
+    check_csrf(&context.csrf, Some(csrf_token))?;
+    let account = require_account(state, context).await?;
+    action(account.id).await
+}
+
+/// The answer of a marketplace form: 303 to the inventory, the error on `on_error`'s page for a refusal of
+/// the marketplace rules, or the error page (CSRF, signed out, database).
+async fn market_form_response<T>(
+    state: &AppState,
+    context: &RequestContext,
+    result: Result<T, CommandError>,
+    show_on_market: bool,
+) -> Response {
+    match result {
+        Ok(_) => redirect_to_inventory(),
+        Err(error) if is_market_refusal(error.code) => {
+            let status = status_of_error(error.code);
+            if show_on_market {
+                market_response(state, context, "", status, Some(&error)).await
+            } else {
+                inventory_response(state, context, status, Some(&error)).await
+            }
+        }
+        Err(error) => error_page(state, context, &error).await,
+    }
+}
+
+/// Refusals a signed-in player can cause by acting on a stale page; shown on the page, not the error page.
+fn is_market_refusal(code: &str) -> bool {
+    !matches!(
+        code,
+        ERROR_CSRF_MISSING | ERROR_CSRF_MISMATCH | ERROR_NOT_SIGNED_IN | ERROR_DATABASE
+    )
+}
+
+async fn list_form(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Path(item_id): Path<String>,
+    Form(form): Form<ListForm>,
+) -> Response {
+    let result = run_market_form(&state, &context, &form.csrf_token, |seller| {
+        let pool = state.pool.clone();
+        async move {
+            let item_id = parse_id(&item_id, "item")?;
+            let price = parse_price(&form.price)?;
+            list_item(&pool, seller, item_id, price).await
+        }
+    })
+    .await;
+    market_form_response(&state, &context, result, false).await
+}
+
+async fn cancel_form(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Path(listing_id): Path<String>,
+    Form(form): Form<MarketActionForm>,
+) -> Response {
+    let result = run_market_form(&state, &context, &form.csrf_token, |actor| {
+        let pool = state.pool.clone();
+        async move {
+            let listing_id = parse_id(&listing_id, "listing")?;
+            cancel_listing(&pool, actor, listing_id).await
+        }
+    })
+    .await;
+    market_form_response(&state, &context, result, false).await
+}
+
+async fn buy_form(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Path(listing_id): Path<String>,
+    Form(form): Form<MarketActionForm>,
+) -> Response {
+    let result = run_market_form(&state, &context, &form.csrf_token, |buyer| {
+        let pool = state.pool.clone();
+        async move {
+            let listing_id = parse_id(&listing_id, "listing")?;
+            buy_listing(&pool, buyer, listing_id).await
+        }
+    })
+    .await;
+    market_form_response(&state, &context, result, true).await
 }
 
 /// The server key of a game server request (`Authorization: Bearer <key>`).
@@ -1002,6 +1310,12 @@ pub enum CommandOutcome {
     ItemConsumed { consumed: ConsumedItem },
     /// `site.game.items_list`: the same answer as `GET /api/v1/game/items?player=P`.
     PlayerItems { player_items: PlayerItems },
+    /// `site.market.list`: the listing (`replayed` when the same list request was repeated).
+    Listed { listed: ListedItem },
+    /// `site.market.cancel`.
+    ListingCancelled { cancelled: CancelledListing },
+    /// `site.market.buy`: the trade (`replayed` when this buyer had bought it already).
+    Purchased { purchase: Purchase },
 }
 
 /// A command's outcome plus the cookies it sets (session cookie after sign-in, cleared after sign-out).
@@ -1216,6 +1530,48 @@ pub async fn execute_command(
             Ok(CommandResult::without_cookies(
                 CommandOutcome::PlayerItems { player_items },
             ))
+        }
+        CommandAction::FilterMarket => {
+            let query = parse_market_filter(&arguments[0])?.to_query_string();
+            let path = if query.is_empty() {
+                MARKET_PATH.to_string()
+            } else {
+                format!("{MARKET_PATH}?{query}")
+            };
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path,
+            }))
+        }
+        CommandAction::ListItem => {
+            let seller = require_account(state, context).await?;
+            let item_id = parse_id(&arguments[0], "item")?;
+            let price = parse_price(&arguments[1])?;
+            let listed = list_item(&state.pool, seller.id, item_id, price).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Listed {
+                listed,
+            }))
+        }
+        CommandAction::CancelListing => {
+            let actor = require_account(state, context).await?;
+            let listing_id = parse_id(&arguments[0], "listing")?;
+            let cancelled = cancel_listing(&state.pool, actor.id, listing_id).await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::ListingCancelled { cancelled },
+            ))
+        }
+        CommandAction::BuyListing => {
+            let buyer = require_account(state, context).await?;
+            let listing_id = parse_id(&arguments[0], "listing")?;
+            let purchase = buy_listing(&state.pool, buyer.id, listing_id).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Purchased {
+                purchase,
+            }))
+        }
+        CommandAction::OpenTrades { path } => {
+            require_account(state, context).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path: path.to_string(),
+            }))
         }
         CommandAction::SeedGames
         | CommandAction::LoadGames

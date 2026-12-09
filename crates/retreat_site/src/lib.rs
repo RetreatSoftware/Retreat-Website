@@ -24,6 +24,9 @@
 //! - Items and inventory (step 5): pure `item_rules` (shapes, schema-version rule, item states, consume
 //!   rule, refusal codes); against PostgreSQL `items` (declare types, grant, consume, a player's items,
 //!   the inventory, a game's tradable types); the page in `inventory_pages`.
+//! - Marketplace (step 6): pure `market_rules` (listing state machine, prices, list/cancel/purchase rules,
+//!   filter, trade keys and ledger reasons, refusal codes); against PostgreSQL `market` (list, cancel, buy
+//!   in one transaction, open listings, trade history); the pages in `market_pages`.
 
 pub mod account_rules;
 pub mod accounts;
@@ -45,6 +48,9 @@ pub mod inventory_pages;
 pub mod item_rules;
 pub mod items;
 pub mod ledger_rules;
+pub mod market;
+pub mod market_pages;
+pub mod market_rules;
 pub mod owner_commands;
 pub mod pages;
 pub mod password_hashing;

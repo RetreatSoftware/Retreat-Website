@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 /// The build step this repository is at (WEBSITE_SPEC.md section 12). Raised by the step that implements more.
-pub const CURRENT_BUILD_STEP: u8 = 5;
+pub const CURRENT_BUILD_STEP: u8 = 6;
 
 /// The id of the home page command; the header logo dispatches it.
 pub const HOME_COMMAND_ID: &str = "site.home.open";
@@ -45,6 +45,39 @@ pub const ITEM_TYPES_DECLARE_COMMAND_ID: &str = "site.game.item_types_declare";
 pub const ITEMS_GRANT_COMMAND_ID: &str = "site.game.items_grant";
 pub const ITEMS_CONSUME_COMMAND_ID: &str = "site.game.items_consume";
 pub const ITEMS_LIST_COMMAND_ID: &str = "site.game.items_list";
+
+/// Marketplace command ids (build step 6). List, cancel and buy act for the signed-in account.
+pub const MARKET_COMMAND_ID: &str = "site.market.open";
+pub const MARKET_FILTER_COMMAND_ID: &str = "site.market.filter";
+pub const MARKET_LIST_COMMAND_ID: &str = "site.market.list";
+pub const MARKET_CANCEL_COMMAND_ID: &str = "site.market.cancel";
+pub const MARKET_BUY_COMMAND_ID: &str = "site.market.buy";
+pub const TRADES_COMMAND_ID: &str = "site.trades.open";
+
+/// The marketplace page (`GET`, query `q`, `game`, `type`: `market_rules::parse_market_filter`) and the
+/// trade history page (`GET`, signed in).
+pub const MARKET_PATH: &str = "/market";
+pub const TRADES_PATH: &str = "/trades";
+/// Route patterns of the marketplace forms (`POST`, CSRF, signed in): list an inventory item, cancel and buy
+/// a listing. Success answers 303 to the inventory; a refusal shows the page the form was on with the error.
+pub const LIST_ITEM_ROUTE: &str = "/inventory/items/{item_id}/list";
+pub const CANCEL_LISTING_ROUTE: &str = "/market/listings/{listing_id}/cancel";
+pub const BUY_LISTING_ROUTE: &str = "/market/listings/{listing_id}/buy";
+
+/// The list form path of an item (matches `LIST_ITEM_ROUTE`).
+pub fn list_item_path(item_id: i64) -> String {
+    format!("{INVENTORY_PATH}/items/{item_id}/list")
+}
+
+/// The cancel form path of a listing (matches `CANCEL_LISTING_ROUTE`).
+pub fn cancel_listing_path(listing_id: i64) -> String {
+    format!("{MARKET_PATH}/listings/{listing_id}/cancel")
+}
+
+/// The buy form path of a listing (matches `BUY_LISTING_ROUTE`).
+pub fn buy_listing_path(listing_id: i64) -> String {
+    format!("{MARKET_PATH}/listings/{listing_id}/buy")
+}
 
 /// The inventory page (`GET`, signed in).
 pub const INVENTORY_PATH: &str = "/inventory";
@@ -135,6 +168,16 @@ pub enum CommandAction {
     /// As a game server: lists what a player holds in the game (`items::list_player_items`,
     /// `GET /api/v1/game/items?player=<player id>`).
     ListPlayerItems,
+    /// Opens the marketplace with a filter (`site.market.filter <query>`, `market_rules::parse_market_filter`).
+    FilterMarket,
+    /// Lists the signed-in account's item for a price (`market::list_item`); answers the listing.
+    ListItem,
+    /// Cancels the signed-in account's listing (`market::cancel_listing`); answers the cancel.
+    CancelListing,
+    /// Buys a listing for the signed-in account in one transaction (`market::buy_listing`); answers the trade.
+    BuyListing,
+    /// Opens the signed-in account's trade history at `path` (`not_signed_in` otherwise).
+    OpenTrades { path: &'static str },
     /// Registered for a later build step; executing it fails with `not_implemented`.
     NotImplemented { build_step: u8 },
 }
@@ -156,7 +199,10 @@ impl CommandAction {
             | CommandAction::ClaimFaucet { .. }
             | CommandAction::DeclareItemTypes
             | CommandAction::GrantItem
-            | CommandAction::ConsumeItem => true,
+            | CommandAction::ConsumeItem
+            | CommandAction::ListItem
+            | CommandAction::CancelListing
+            | CommandAction::BuyListing => true,
             // The ledger check only reads.
             CommandAction::OpenPage { .. }
             | CommandAction::CheckHealth
@@ -167,6 +213,8 @@ impl CommandAction {
             | CommandAction::OpenInventory { .. }
             | CommandAction::ListPlayerItems
             | CommandAction::CheckLedger
+            | CommandAction::FilterMarket
+            | CommandAction::OpenTrades { .. }
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -198,6 +246,11 @@ impl CommandAction {
             | CommandAction::GrantItem
             | CommandAction::ConsumeItem
             | CommandAction::ListPlayerItems
+            | CommandAction::FilterMarket
+            | CommandAction::ListItem
+            | CommandAction::CancelListing
+            | CommandAction::BuyListing
+            | CommandAction::OpenTrades { .. }
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -383,22 +436,48 @@ pub const SITE_COMMANDS: &[SiteCommand] = &[
         action: CommandAction::ListPlayerItems,
     },
     SiteCommand {
-        id: "site.market.open",
+        id: MARKET_COMMAND_ID,
         arguments: &[],
-        summary: "Open the marketplace",
-        action: CommandAction::NotImplemented { build_step: 6 },
+        summary: "Open the marketplace: open listings with price in test RET, Buy",
+        action: CommandAction::OpenPage { path: MARKET_PATH },
+    },
+    // One argument without spaces: the marketplace query string, e.g. `q=sword&game=arena&type=iron_sword`.
+    SiteCommand {
+        id: MARKET_FILTER_COMMAND_ID,
+        arguments: &["query"],
+        summary: "Open the marketplace searched or filtered by game and item type (query: q=..&game=<slug>&type=<type key>)",
+        action: CommandAction::FilterMarket,
     },
     SiteCommand {
-        id: "site.market.buy",
+        id: MARKET_LIST_COMMAND_ID,
+        arguments: &["item", "price"],
+        summary: "List an owned tradable item of your inventory for sale at a price in whole test RET (signed in)",
+        action: CommandAction::ListItem,
+    },
+    SiteCommand {
+        id: MARKET_CANCEL_COMMAND_ID,
         arguments: &["listing"],
-        summary: "Buy a marketplace listing",
-        action: CommandAction::NotImplemented { build_step: 6 },
+        summary: "Cancel your open listing; the item returns to your inventory (signed in)",
+        action: CommandAction::CancelListing,
     },
     SiteCommand {
-        id: "site.trades.open",
+        id: MARKET_BUY_COMMAND_ID,
+        arguments: &["listing"],
+        summary: "Buy a marketplace listing with your test balance, in one transaction (signed in)",
+        action: CommandAction::BuyListing,
+    },
+    SiteCommand {
+        id: TRADES_COMMAND_ID,
         arguments: &[],
-        summary: "Open the trade history",
-        action: CommandAction::NotImplemented { build_step: 6 },
+        summary: "Open the trade history: your purchases and sales (signed in)",
+        action: CommandAction::OpenTrades { path: TRADES_PATH },
+    },
+    // Build step 7 (rankings, spec 5.2 `POST /game/scores`): registered now so the id is reserved.
+    SiteCommand {
+        id: "site.game.scores_report",
+        arguments: &["server_key", "request..."],
+        summary: "As a game server: report a player's score for a board",
+        action: CommandAction::NotImplemented { build_step: 7 },
     },
 ];
 
@@ -428,14 +507,15 @@ pub fn find_command(id: &str) -> Option<&'static SiteCommand> {
     SITE_COMMANDS.iter().find(|command| command.id == id)
 }
 
-/// The page path of an `OpenPage`, `OpenWallet` or `OpenInventory` command. Panics on any other id: that is a bug in the
+/// The page path of an `OpenPage`, `OpenWallet`, `OpenInventory` or `OpenTrades` command. Panics on any other id: that is a bug in the
 /// caller's constant, not a runtime condition.
 pub fn page_path_of(id: &str) -> &'static str {
     match find_command(id).map(|command| command.action) {
         Some(
             CommandAction::OpenPage { path }
             | CommandAction::OpenWallet { path }
-            | CommandAction::OpenInventory { path },
+            | CommandAction::OpenInventory { path }
+            | CommandAction::OpenTrades { path },
         ) => path,
         other => {
             panic!("page_path_of({id}): not an OpenPage command in SITE_COMMANDS (found {other:?})")

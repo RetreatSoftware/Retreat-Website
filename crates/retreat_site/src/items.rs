@@ -6,8 +6,8 @@
 //! Every game call authenticates the game's server key (`game_access::authenticate_server_key`), so a game
 //! acts only on its own types and items, and addresses players only by their per-game player id
 //! (`game_access::account_of_player`), never by account id. No call here touches the ledger: games never
-//! change balances (spec section 2), and nothing here moves an item between accounts (only the step 6 buy
-//! will).
+//! change balances (spec section 2), and nothing here moves an item between accounts (only the marketplace
+//! buy does, `market.rs`).
 //!
 //! Idempotency: a grant or consume records one `item_event` per (game, kind, idempotency_key) in the same
 //! transaction as its change. A retry finds the key taken and answers the first result (`replayed: true`);
@@ -26,6 +26,7 @@ use crate::item_rules::{
     plan_type_declaration, validate_attributes, validate_declaration, validate_idempotency_key,
     validate_player_id, validate_type_key,
 };
+use crate::market_rules::OpenListing;
 use crate::rate_limit::{GameRateLimits, lock};
 
 /// One type in `POST /api/v1/game/item-types`.
@@ -434,6 +435,8 @@ pub struct InventoryItem {
     pub tradable: bool,
     pub state: ItemState,
     pub attributes: serde_json::Value,
+    /// The open listing of a listed item (build step 6): its id (to cancel) and price.
+    pub listing: Option<OpenListing>,
 }
 
 /// The items of one game in the inventory.
@@ -457,9 +460,10 @@ pub struct InventoryView {
 pub async fn load_inventory(pool: &PgPool, account_id: i64) -> Result<InventoryView, CommandError> {
     let rows = sqlx::query(
         "SELECT g.slug, g.title, g.status = 'published', i.id, i.type_key, t.name, t.tradable, i.state, \
-                i.attributes::text \
+                i.attributes::text, l.id, l.price \
          FROM item i JOIN game g ON g.id = i.game_id \
               JOIN item_type t ON t.game_id = i.game_id AND t.type_key = i.type_key \
+              LEFT JOIN listing l ON l.item_id = i.id AND l.state = 'open' \
          WHERE i.owner_account = $1 AND i.state <> $2 \
          ORDER BY g.title, g.id, i.id",
     )
@@ -481,6 +485,10 @@ pub async fn load_inventory(pool: &PgPool, account_id: i64) -> Result<InventoryV
             state: ItemState::parse(&state).unwrap_or(ItemState::Owned),
             attributes: serde_json::from_str(&attributes)
                 .map_err(|error| database_error("reading the item attributes", error))?,
+            listing: row.get::<Option<i64>, _>(9).map(|listing_id| OpenListing {
+                listing_id,
+                price: row.get(10),
+            }),
         };
         match games.last_mut() {
             Some(game) if game.slug == slug => game.items.push(item),

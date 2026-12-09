@@ -2,19 +2,25 @@
 //! token-styled classes only. Links and forms carry `data-command` (and `data-command-args` when the
 //! command takes arguments), and their href or action comes from the command registry's paths.
 //!
-//! The game page shows the game's tradable item types (build step 5) when it has any. Left out on purpose
-//! (later build steps, no placeholders): rankings and open listings.
+//! The game page shows the game's tradable item types (build step 5) and its open listings (build step 6)
+//! when it has any. Left out on purpose (build step 7, no placeholder): rankings.
 
 use crate::catalog_rules::{CatalogEntry, CatalogFilter, CatalogSort};
 use crate::commands::{
     CATALOG_COMMAND_ID, CATALOG_FILTER_COMMAND_ID, CATALOG_PATH, GAME_OPEN_COMMAND_ID,
-    GAME_PLAY_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, game_page_path, game_play_path, page_path_of,
+    GAME_PLAY_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, MARKET_FILTER_COMMAND_ID, MARKET_PATH,
+    game_page_path, game_play_path, page_path_of,
 };
 use crate::config::SiteConfig;
 use crate::game_rules::MediaKind;
 use crate::games::PublishedGame;
-use crate::html::{PageViewer, csrf_hidden_field, escape_html, render_page};
+use crate::html::{
+    PageViewer, csrf_hidden_field, escape_html, render_page, render_test_balance_label,
+};
 use crate::items::TradableItemType;
+use crate::market::MarketListing;
+use crate::market_pages::render_listing_card;
+use crate::market_rules::MarketFilter;
 use crate::play_tokens::PLAY_TOKEN_LIFETIME_SECS;
 
 /// What the catalog page shows.
@@ -243,18 +249,56 @@ fn render_item_types(item_types: &[TradableItemType]) -> String {
     )
 }
 
-/// A published game's page: title, tags, media, description, tradable item types and Play.
+/// What the game page shows of the marketplace: the game's newest open listings
+/// (at most `market_rules::GAME_PAGE_LISTING_LIMIT`) and who is looking (own listings get Cancel).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GameListings {
+    pub listings: Vec<MarketListing>,
+    pub viewer_account: Option<i64>,
+}
+
+/// The game's open listings (spec section 4); nothing when it has none (no empty section).
+fn render_open_listings(
+    config: &SiteConfig,
+    viewer: &PageViewer,
+    game: &PublishedGame,
+    listings: &GameListings,
+) -> String {
+    if listings.listings.is_empty() {
+        return String::new();
+    }
+    let cards: String = listings
+        .listings
+        .iter()
+        .map(|listing| render_listing_card(config, viewer, listings.viewer_account, listing))
+        .collect();
+    let query = MarketFilter {
+        game: Some(game.slug.clone()),
+        ..MarketFilter::default()
+    }
+    .to_query_string();
+    format!(
+        "<section class=\"game-listings\" aria-label=\"Open listings\">         <h2 class=\"section-title game-listings__title\">Open listings {label}</h2>         <p class=\"game-item-types__text\">Items of this game for sale by players, priced in test {currency}.          <a href=\"{market}\" data-command=\"{MARKET_FILTER_COMMAND_ID}\" data-command-args=\"{args}\">See all in the marketplace</a></p>         <ul class=\"item-grid\">{cards}</ul></section>",
+        label = render_test_balance_label(),
+        currency = escape_html(&config.currency_name),
+        market = escape_html(&format!("{MARKET_PATH}?{query}")),
+        args = escape_html(&query),
+    )
+}
+
+/// A published game's page: title, tags, media, description, tradable item types, open listings and Play.
 pub fn render_game_page(
     config: &SiteConfig,
     viewer: &PageViewer,
     game: &PublishedGame,
     item_types: &[TradableItemType],
+    listings: &GameListings,
 ) -> String {
     let body = format!(
         "<p class=\"breadcrumb\"><a href=\"{CATALOG_PATH}\" data-command=\"{CATALOG_COMMAND_ID}\">Games</a></p>\n\
          <h1 class=\"page-title\" data-game-slug=\"{slug}\">{title}</h1>\n{tags}\n\
          <div class=\"game-layout\"><div class=\"game-layout__main\">{media}\
-         <section class=\"game-description\" aria-label=\"About\">{description}</section>{item_types}</div>\
+         <section class=\"game-description\" aria-label=\"About\">{description}</section>{item_types}{listings}</div>\
          {play}</div>",
         slug = escape_html(&game.slug),
         title = escape_html(&game.title),
@@ -262,6 +306,7 @@ pub fn render_game_page(
         media = render_media(game),
         description = render_description(&game.description),
         item_types = render_item_types(item_types),
+        listings = render_open_listings(config, viewer, game, listings),
         play = render_play_panel(viewer, game),
     );
     render_page(config, viewer, &game.title, &body)

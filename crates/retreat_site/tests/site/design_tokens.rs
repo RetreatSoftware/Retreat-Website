@@ -1,12 +1,13 @@
 use retreat_site::accounts::AccountSummary;
 use retreat_site::catalog_rules::{CatalogEntry, CatalogFilter};
+use retreat_site::commands::CommandError;
 use retreat_site::config::SiteConfig;
 use retreat_site::design_tokens::{
     SITE_CSS, TOKENS_CSS, contrast_ratio, low_contrast_pairs, parse_hex_color,
     raw_values_in_stylesheet, token_value,
 };
 use retreat_site::game_pages::{
-    CatalogView, render_catalog_page, render_game_page, render_play_page,
+    CatalogView, GameListings, render_catalog_page, render_game_page, render_play_page,
 };
 use retreat_site::games::{GameMedia, PublishedGame};
 use retreat_site::html::PageViewer;
@@ -14,6 +15,9 @@ use retreat_site::inventory_pages::render_inventory_page;
 use retreat_site::item_rules::ItemState;
 use retreat_site::items::{InventoryGame, InventoryItem, InventoryView, TradableItemType};
 use retreat_site::ledger_rules::{FaucetStatus, REASON_TEST_FAUCET};
+use retreat_site::market::{MarketListing, TradeRow, TradeSide};
+use retreat_site::market_pages::{MarketView, render_market_page, render_trades_page};
+use retreat_site::market_rules::{MarketFilter, OpenListing};
 use retreat_site::pages::{
     LogInFormState, SignUpFormState, render_home_page, render_login_page, render_not_found_page,
     render_signup_page,
@@ -96,10 +100,38 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
         render_signup_page(&config, &signed_out, &SignUpFormState::default()),
         render_login_page(&config, &signed_out, &LogInFormState::default()),
         render_catalog_page(&config, &signed_out, &catalog_view()),
-        render_game_page(&config, &signed_out, &game(), &[]),
-        render_game_page(&config, &signed_in, &game(), &item_types()),
-        render_inventory_page(&config, &signed_in, &InventoryView { games: Vec::new() }),
-        render_inventory_page(&config, &signed_in, &inventory_view()),
+        render_game_page(&config, &signed_out, &game(), &[], &GameListings::default()),
+        render_game_page(
+            &config,
+            &signed_in,
+            &game(),
+            &item_types(),
+            &GameListings {
+                listings: vec![listing(7, 1)],
+                viewer_account: Some(2),
+            },
+        ),
+        render_inventory_page(
+            &config,
+            &signed_in,
+            &InventoryView { games: Vec::new() },
+            None,
+        ),
+        render_inventory_page(&config, &signed_in, &inventory_view(), Some(&refusal())),
+        render_market_page(&config, &signed_out, &market_view(None), None),
+        render_market_page(&config, &signed_in, &market_view(Some(1)), Some(&refusal())),
+        render_market_page(
+            &config,
+            &signed_in,
+            &MarketView {
+                shown: Vec::new(),
+                matching: 0,
+                ..market_view(Some(1))
+            },
+            None,
+        ),
+        render_trades_page(&config, &signed_in, &[]),
+        render_trades_page(&config, &signed_in, &trades()),
         render_play_page(&config, &signed_in, &game(), "rpt1.1.2.aa.bb"),
         render_wallet_page(
             &config,
@@ -198,6 +230,7 @@ fn inventory_view() -> InventoryView {
                     tradable: true,
                     state: ItemState::Owned,
                     attributes: serde_json::json!({"damage": 12, "<b>": "<i>"}),
+                    listing: None,
                 },
                 InventoryItem {
                     item_id: 2,
@@ -206,6 +239,10 @@ fn inventory_view() -> InventoryView {
                     tradable: false,
                     state: ItemState::Listed,
                     attributes: serde_json::json!({}),
+                    listing: Some(OpenListing {
+                        listing_id: 4,
+                        price: 120,
+                    }),
                 },
             ],
         }],
@@ -225,4 +262,59 @@ fn wallet_view(faucet: FaucetStatus) -> WalletView {
         }],
         faucet,
     }
+}
+
+fn refusal() -> CommandError {
+    CommandError {
+        code: "listing_sold",
+        message: "listing 4 was already sold".to_string(),
+    }
+}
+
+fn listing(listing_id: i64, seller: i64) -> MarketListing {
+    MarketListing {
+        listing_id,
+        item_id: listing_id + 100,
+        price: 1250,
+        seller,
+        seller_name: "<Seller>".to_string(),
+        listed_utc: "2026-12-09 10:00".to_string(),
+        game_slug: "arena".to_string(),
+        game_title: "Arena".to_string(),
+        game_published: true,
+        type_key: "iron_sword".to_string(),
+        type_name: "Iron Sword".to_string(),
+        attributes: serde_json::json!({"damage": 12}),
+    }
+}
+
+fn market_view(viewer_account: Option<i64>) -> MarketView {
+    MarketView {
+        filter: MarketFilter::default(),
+        shown: vec![listing(1, 1), listing(2, 2)],
+        matching: 3,
+        games: vec![("arena".to_string(), "Arena".to_string())],
+        item_types: vec![("iron_sword".to_string(), "Iron Sword".to_string())],
+        viewer_account,
+        viewer_balance: viewer_account.map(|_| 1000),
+    }
+}
+
+fn trades() -> Vec<TradeRow> {
+    [TradeSide::Bought, TradeSide::Sold]
+        .into_iter()
+        .enumerate()
+        .map(|(index, side)| TradeRow {
+            trade_id: index as i64 + 1,
+            tx_id: index as i64 + 10,
+            side,
+            price: 300,
+            counterparty_name: "Bob".to_string(),
+            item_name: "Iron Sword".to_string(),
+            game_slug: "arena".to_string(),
+            game_title: "Arena".to_string(),
+            game_published: true,
+            created_utc: "2026-12-09 10:00".to_string(),
+        })
+        .collect()
 }

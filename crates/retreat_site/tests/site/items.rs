@@ -331,9 +331,10 @@ async fn a_game_declares_types_grants_lists_and_consumes_and_the_inventory_shows
     assert!(inventory.body.contains("Quest Key"));
     assert!(inventory.body.contains("data-item-tradable=\"false\""));
     assert!(inventory.body.contains("damage"));
-    assert!(
-        !inventory.body.contains("List for sale"),
-        "listing is step 6"
+    assert_eq!(
+        inventory.body.matches("data-item-action=\"list\"").count(),
+        1,
+        "only the tradable sword can be listed, not the quest key"
     );
 
     let game_page = browser.get(&site.router, "/games/arena").await;
@@ -623,12 +624,11 @@ async fn consumes_need_this_game_this_player_and_an_owned_item_and_are_idempoten
     .await;
     assert_eq!(missing.error_code(), ERROR_ITEM_NOT_FOUND);
 
-    // A listed item (the marketplace sets this in step 6) is unavailable and cannot be consumed.
-    sqlx::query("UPDATE item SET state = 'listed' WHERE id = $1")
-        .bind(items[1])
-        .execute(&site.pool)
-        .await
-        .unwrap();
+    // A listed item (put up for sale on the marketplace) is unavailable and cannot be consumed.
+    let listed_now = ada
+        .command(&site.router, &format!("site.market.list {} 50", items[1]))
+        .await;
+    assert_eq!(listed_now.status, StatusCode::OK, "{}", listed_now.body);
     let listed = consume(
         &site.router,
         &arena_key,

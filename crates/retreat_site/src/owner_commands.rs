@@ -53,6 +53,11 @@ pub async fn execute_owner_command(
         | CommandAction::GrantItem
         | CommandAction::ConsumeItem
         | CommandAction::ListPlayerItems
+        | CommandAction::FilterMarket
+        | CommandAction::ListItem
+        | CommandAction::CancelListing
+        | CommandAction::BuyListing
+        | CommandAction::OpenTrades { .. }
         | CommandAction::NotImplemented { .. } => Err(CommandError {
             code: ERROR_OPERATOR_ONLY,
             message: format!(

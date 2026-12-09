@@ -14,8 +14,8 @@ check, home page, command registry, script runner with PNG snapshots, check runn
 sessions) is done (2026-12-09): sign up, sign in, sign out with email and password, sessions, CSRF, rate limits,
 sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, Play with a play token, verify-token
 API) is done (2026-12-09). Build step 4 (ledger and wallet with the test faucet, integrity check) is done
-(2026-12-09). Build step 5 (item types, grant/consume API, inventory) is done (2026-12-09); `CURRENT_BUILD_STEP` is
-5. Next is step 6 (marketplace: list, cancel, buy). Do not
+(2026-12-09). Build step 5 (item types, grant/consume API, inventory) is done (2026-12-09). Build step 6
+(marketplace: list, cancel, buy, trade history) is done (2026-12-09); `CURRENT_BUILD_STEP` is 6. Next is step 7 (rankings). Do not
 implement beyond what is explicitly requested; each later build step is its own session. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
@@ -63,7 +63,8 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   carry `data-command` and take their href from the registry.
 - **Scripts** (`script_runner.rs`): `.cmds` lines are command lines plus `expect_status`, `expect_text`,
   `expect_error`, `snapshot`. No randomness exists yet; the first step that needs it adds a `seed` line.
-- **Snapshots** use Chrome/Edge's own `--headless --screenshot` (no Node packages, no driver), 1280x800, a fresh
+- **Snapshots** use Chrome/Edge's own `--headless --screenshot` (no Node packages, no driver), 1280x800 (taller with
+  `snapshot <name> <height>`, step 6), a fresh
   profile per capture deleted afterwards; `RETREAT_BROWSER` overrides the browser.
 - **Design-token rule is a test:** `tests/site/design_tokens.rs` fails on a raw color or size in `site.css`, an
   inline style in a page, a second logo slot, or text below WCAG AA on any surface. The wordmark text exists only in
@@ -289,8 +290,55 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   <request...>`, `site.game.items_consume <server_key> <request...>` (state-changing, CSRF) and
   `site.game.items_list <server_key> <player_id>` run the same functions as the HTTP API, for scripts. A last
   argument name ending in `...` (`commands::REST_ARGUMENT_SUFFIX`) takes the rest of the line, spaces included, so
-  the JSON body is passed as is. `home.cmds` and the script-runner tests now use `site.market.open` (step 6) as
-  their example of a later-step stub. `scripts/verify/inventory.cmds` covers the whole flow and its refusals.
+  the JSON body is passed as is. `home.cmds` and the script-runner tests used `site.market.open` (step 6) as
+  their example of a later-step stub (since step 6: `site.game.scores_report`, step 7).
+  `scripts/verify/inventory.cmds` covers the whole flow and its refusals.
+- **No new dependencies.**
+
+## Decisions (agent, build step 6, 2026-12-09)
+
+- **Schema** (migration `20261209000006_marketplace.sql`): `listing` (`id`, `item_id`, `seller`, `price` 1..10^9
+  whole RET, `state` open/sold/cancelled, `created_at`, `closed_at` set iff closed) and `trade` (`listing_id` unique,
+  `buyer`, `seller`, `price`, `tx_id` unique -> `ledger_tx`, buyer <> seller). **The database enforces:** at most one
+  open listing per item (partial unique index `listing_one_open_per_item`); only an open listing changes state, and
+  item, seller, price and created_at never change, no delete (trigger `listing_state_change`); at commit, an item is
+  `listed` iff it has an open listing whose seller is its owner (deferred triggers via `item_listing_check`);
+  `trade` is append-only.
+- **Rules are pure** (`market_rules.rs`: `plan_listing`, `plan_cancel`, `plan_purchase`, `parse_price`,
+  `MarketFilter`); `market.rs` runs them inside one transaction each.
+- **List** (`site.market.list <item> <price>`, form `POST /inventory/items/{id}/list`): only the owner, only an
+  owned item whose type is tradable; item -> `listed`. **Cancel** (`site.market.cancel <listing>`, form
+  `POST /market/listings/{id}/cancel`): only the seller, only an open listing; item -> `owned`. A type made
+  non-tradable while an item is listed leaves the listing open (tradability policy is still open with the user).
+- **Buy** (`site.market.buy <listing>`, form `POST /market/listings/{id}/buy`) is one database transaction: lock the
+  buyer's `account` row, then the listing, then the item (always this order, so no deadlock); sum the balance; insert
+  `ledger_tx` kind `trade` with key `trade/<listing_id>` `ON CONFLICT DO NOTHING`; two entries `trade_buy` (-price,
+  buyer) and `trade_sale` (+price, seller); item owner -> buyer, state `owned`, `game_id` unchanged; listing `sold`;
+  `trade` row; `item_event`. Any failure rolls all of it back. No fee (a later `trade_fee` entry to a platform
+  account fits the same transaction; the integrity check already allows it).
+- **Idempotency is by state:** listing the same item again at the same price while open replays the listing (another
+  price: `item_listed`); cancelling an already cancelled listing by its seller replays; buying a listing this buyer
+  already bought replays the same trade (`replayed: true`). Anyone else's repeat gets the refusal of the current
+  state. Item events `listed`, `unlisted`, `sold` use the key `listing/<id>`.
+- **Refusals** (`app::status_of_error`): `invalid_price`, `invalid_market_request`, `invalid_market_filter` 400;
+  `listing_not_yours`, `buy_own_listing` 403; `listing_not_found` 404; listing an unknown item `item_not_found` 404,
+  someone else's `item_not_owned` 403 (codes of step 5); `listing_sold`, `listing_cancelled`, `insufficient_balance`, `item_listed`,
+  `item_consumed` 409; `item_not_tradable` 422.
+- **Integrity check** also checks every `trade` transaction: one negative `trade_buy`, one positive `trade_sale` to
+  another account, any other entry a positive `trade_fee`. Wallet labels: "Marketplace purchase", "Marketplace sale".
+- **Pages:** Marketplace (`site.market.open`, `/market`, `no-store`; `site.market.filter <query>` with `q`, `game`,
+  `type`, filtered in Rust over open listings, newest 100 shown; move to SQL when large) shows the viewer's test
+  balance and Buy (own listings: cancel; signed out: "Sign in to buy"). Trade history (`site.trades.open`,
+  `/trades`, newest 50, bought and sold). Inventory: "List for sale" with a price field on tradable owned items,
+  "Listed for X RET" plus cancel on listed ones. Game page: "Open listings" (newest 12) with a link to the filtered
+  market. The "Test balance" label (`html::render_test_balance_label`) is on every page that shows amounts. Header:
+  Games, Market (+ Wallet, Inventory, Trades signed in). Form refusals show the page the form was on (list/cancel:
+  inventory; buy: market) with the error; success redirects (303) to the inventory.
+- **Scripts:** `snapshot <name> [height]` takes an optional window height (800..=4000) for pages longer than one
+  screen. `scripts/verify/market.cmds` covers list, buy, cancel, history, wallet, game page and the refusals.
+  Negative checks (two buyers at once, one buyer covering only one of two, own listing, non-tradable, already
+  listed/consumed/not yours, cancel someone else's, sold/cancelled, too little balance, repeats change nothing,
+  ledger check after each) are in `tests/site/market.rs`.
 - **No new dependencies.**
 
 ## Decisions (approved by the user, 2026-12-09)

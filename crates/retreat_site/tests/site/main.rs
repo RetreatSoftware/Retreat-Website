@@ -8,6 +8,7 @@ mod database;
 mod design_tokens;
 mod games;
 mod items;
+mod market;
 mod pages;
 mod script_runner;
 mod support;

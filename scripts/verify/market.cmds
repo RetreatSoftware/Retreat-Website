@@ -1,0 +1,116 @@
+# The marketplace success path (build step 6, WEBSITE_SPEC.md sections 4 and 10, PLATFORM.md section 11) with
+# two accounts and a fake game server (the arena's key, the step-5 item commands): A signs up and plays the
+# arena, the game grants A a tradable sword, A lists it, B claims the test faucet and buys it, A's balance goes
+# up and B's down, B sees the sword in the inventory and the game sees it as B's, both see the trade, a
+# repeated buy changes nothing, and the ledger integrity check passes. Refusals on the way: list a
+# non-tradable item, buy own listing, buy with too little balance, cancel someone else's or a sold listing.
+# PNGs: target/snapshots/market_inventory_listed.png, market_listings.png, market_wallet_after_trade.png,
+#       market_trades.png, market_game_page.png.
+# Run: target/debug/retreat_site run-script scripts/verify/market.cmds
+#
+# The owner seeds the games and creates the arena's server key; the arena declares its item types.
+site.owner.games_seed
+site.owner.server_key_create arena
+remember key created.server_key
+site.game.item_types_declare ${key} {"schema_version": 1, "types": [{"type_key": "iron_sword", "name": "Iron Sword", "tradable": true}, {"type_key": "quest_key", "name": "Quest Key", "tradable": false}]}
+# A signs up and plays; the arena verifies the token and grants A two swords and a quest key.
+site.account.signup seller@example.com Seller_Ada long-password-1
+site.game.play arena
+remember token play_token
+site.game.verify_token ${key} ${token}
+remember seller player_id
+site.game.items_grant ${key} {"player_id": "${seller}", "type_key": "iron_sword", "idempotency_key": "drop-1", "attributes": {"damage": 12, "rarity": "rare"}}
+remember sword granted.item.item_id
+site.game.items_grant ${key} {"player_id": "${seller}", "type_key": "iron_sword", "idempotency_key": "drop-2", "attributes": {"damage": 9, "rarity": "common"}}
+remember sword2 granted.item.item_id
+site.game.items_grant ${key} {"player_id": "${seller}", "type_key": "quest_key", "idempotency_key": "drop-3"}
+remember quest granted.item.item_id
+# A non-tradable item cannot be listed; the sword is listed for 300 (a repeat changes nothing).
+site.market.list ${quest} 10
+expect_error item_not_tradable
+site.market.list ${sword} 300
+expect_text "replayed":false
+remember listing listed.listing_id
+site.market.list ${sword} 300
+expect_text "replayed":true
+site.market.buy ${listing}
+expect_error buy_own_listing
+# Escrow: the game sees the listed sword as unavailable.
+site.game.items_list ${key} ${seller}
+expect_text "available":false
+# The inventory: "List for sale" on the owned sword, price and cancel on the listed one.
+site.inventory.open
+expect_status 200
+expect_text data-item-action="list"
+expect_text data-item-action="cancel"
+expect_text data-listing-price="300"
+expect_text data-test-balance-label
+snapshot market_inventory_listed
+site.market.list ${sword2} 120
+remember listing2 listed.listing_id
+site.account.logout
+# B signs up: no balance yet, so the buy is refused; B claims the faucet.
+site.account.signup buyer@example.com Buyer_Bob long-password-1
+site.market.buy ${listing}
+expect_error insufficient_balance
+site.wallet.faucet
+site.market.open
+expect_status 200
+expect_text data-market-count="2"
+expect_text data-listing-action="buy"
+expect_text data-market-balance="1000"
+expect_text data-test-balance-label
+snapshot market_listings
+site.market.filter game=arena&type=iron_sword&q=sword
+expect_text data-market-count="2"
+site.market.cancel ${listing}
+expect_error listing_not_yours
+# B buys the sword: one transaction; a repeated buy answers the same trade and changes nothing.
+site.market.buy ${listing}
+expect_text "replayed":false
+expect_text "price":300
+site.market.buy ${listing}
+expect_text "replayed":true
+site.wallet.open
+expect_text data-wallet-balance="700"
+expect_text Marketplace purchase
+expect_text data-test-balance-label
+snapshot market_wallet_after_trade
+site.inventory.open
+expect_text data-item-state="owned"
+expect_text rare
+site.trades.open
+expect_status 200
+expect_text data-trade-side="bought"
+expect_text Seller_Ada
+snapshot market_trades
+# The game sees the sword as B's (B plays; the arena verifies B's token).
+site.game.play arena
+remember token2 play_token
+site.game.verify_token ${key} ${token2}
+remember buyer player_id
+site.game.items_list ${key} ${buyer}
+expect_text "available":true
+expect_text "rarity":"rare"
+# The game page shows the arena's remaining open listing.
+site.game.open arena
+expect_text Open listings
+expect_text data-listing-action="buy"
+snapshot market_game_page 1300
+site.account.logout
+# A's balance went up by the price; A sees the sale; a sold listing cannot be cancelled.
+site.account.login seller@example.com long-password-1
+site.wallet.open
+expect_text data-wallet-balance="300"
+expect_text Marketplace sale
+site.trades.open
+expect_text data-trade-side="sold"
+site.market.cancel ${listing}
+expect_error listing_sold
+site.market.cancel ${listing2}
+expect_text "replayed":false
+site.market.cancel ${listing2}
+expect_text "replayed":true
+# The ledger is consistent: supply is still the one faucet claim.
+site.owner.ledger_check
+expect_text "total_supply":1000

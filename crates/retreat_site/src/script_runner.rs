@@ -9,8 +9,9 @@
 //! - `expect_text <text>`        the current page's HTML contains this text (the rest of the line).
 //! - `expect_error <code>`       the previous command failed with this error code (`commands::ERROR_*`).
 //!   A failed command not followed by `expect_error` fails the script.
-//! - `snapshot <name>`           writes a PNG of the current page to `<snapshot dir>/<name>.png`
-//!   (`browser_snapshot`); needs a live server (`retreat_site run-script`).
+//! - `snapshot <name> [height]`  writes a PNG of the current page to `<snapshot dir>/<name>.png`
+//!   (`browser_snapshot`; 1280 wide, `height` pixels tall, default 800, for a page whose part to check is
+//!   below the fold); needs a live server (`retreat_site run-script`).
 //! - `remember <name> <field>`   keeps a top-level field of the previous command's JSON answer (e.g.
 //!   `remember key created.server_key`, dotted for nested fields); later lines use it as `${name}`. This
 //!   is how a script uses values the site makes at random (server keys, play tokens) and stays
@@ -36,7 +37,9 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use crate::app::{AppState, CommandOutcome, CommandRequest, router};
-use crate::browser_snapshot::{capture_page_png, find_browser};
+use crate::browser_snapshot::{
+    SNAPSHOT_HEIGHT, SNAPSHOT_MAX_HEIGHT, capture_page_png, find_browser,
+};
 use crate::commands::parse_command_line;
 use crate::owner_commands::execute_owner_command;
 use crate::session_tokens::{CSRF_COOKIE, CSRF_HEADER};
@@ -48,7 +51,11 @@ pub enum ScriptLine {
     ExpectStatus(u16),
     ExpectText(String),
     ExpectError(String),
-    Snapshot(String),
+    /// `snapshot <name> [height]`.
+    Snapshot {
+        name: String,
+        height: u32,
+    },
     /// `remember <name> <field>`.
     Remember {
         name: String,
@@ -95,7 +102,21 @@ pub fn parse_script(text: &str) -> Result<Vec<NumberedLine>, String> {
             "expect_text" => ScriptLine::ExpectText(needs_value("the text to find")?),
             "expect_error" => ScriptLine::ExpectError(needs_value("an error code")?),
             "snapshot" => {
-                let name = needs_value("a snapshot name")?;
+                let value = needs_value("a snapshot name")?;
+                let (name, height) = match value.split_once(char::is_whitespace) {
+                    None => (value.clone(), SNAPSHOT_HEIGHT),
+                    Some((name, height)) => {
+                        let height: u32 = height.trim().parse().ok().filter(|height| {
+                            (SNAPSHOT_HEIGHT..=SNAPSHOT_MAX_HEIGHT).contains(height)
+                        }).ok_or_else(|| {
+                            format!(
+                                "line {number}: snapshot height `{}` must be a number of pixels from                                  {SNAPSHOT_HEIGHT} to {SNAPSHOT_MAX_HEIGHT}",
+                                height.trim()
+                            )
+                        })?;
+                        (name.to_string(), height)
+                    }
+                };
                 if !name
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
@@ -104,7 +125,7 @@ pub fn parse_script(text: &str) -> Result<Vec<NumberedLine>, String> {
                         "line {number}: snapshot name `{name}` may use only letters, digits, _ and -"
                     ));
                 }
-                ScriptLine::Snapshot(name)
+                ScriptLine::Snapshot { name, height }
             }
             "remember" => {
                 let value = needs_value("a name and a field")?;
@@ -285,7 +306,10 @@ pub async fn run_script(
                     | CommandOutcome::ItemTypesDeclared { .. }
                     | CommandOutcome::ItemGranted { .. }
                     | CommandOutcome::ItemConsumed { .. }
-                    | CommandOutcome::PlayerItems { .. } => CurrentPage {
+                    | CommandOutcome::PlayerItems { .. }
+                    | CommandOutcome::Listed { .. }
+                    | CommandOutcome::ListingCancelled { .. }
+                    | CommandOutcome::Purchased { .. } => CurrentPage {
                         path: "/api/v1/commands".to_string(),
                         status,
                         body,
@@ -336,7 +360,7 @@ pub async fn run_script(
                     ));
                 }
             }
-            ScriptLine::Snapshot(name) => {
+            ScriptLine::Snapshot { name, height } => {
                 let page = current_page(&current, number)?;
                 let Some(target) = snapshots else {
                     return Err(format!(
@@ -370,8 +394,9 @@ pub async fn run_script(
                 );
                 // The capture blocks on the browser; the server must keep answering meanwhile.
                 let output_for_capture = output.clone();
+                let height = *height;
                 let captured = tokio::task::spawn_blocking(move || {
-                    capture_page_png(&browser_path, &url, &output_for_capture)
+                    capture_page_png(&browser_path, &url, &output_for_capture, height)
                 })
                 .await;
                 let _ = std::fs::remove_file(&html_file);

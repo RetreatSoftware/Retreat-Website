@@ -188,7 +188,7 @@ fn wallet_commands_are_real_from_step_4_and_the_ledger_check_is_owner_only() {
 #[test]
 fn item_commands_are_real_from_step_5_and_game_writes_need_csrf() {
     use retreat_site::commands::{CURRENT_BUILD_STEP, find_command, page_path_of};
-    assert_eq!(CURRENT_BUILD_STEP, 5);
+    const { assert!(CURRENT_BUILD_STEP >= 5) };
     for (id, changes_state) in [
         ("site.inventory.open", false),
         ("site.game.item_types_declare", true),
@@ -233,5 +233,36 @@ fn a_rest_argument_takes_the_rest_of_the_line_with_spaces() {
             .unwrap_err()
             .code,
         ERROR_WRONG_ARGUMENTS
+    );
+}
+
+#[test]
+fn market_commands_are_real_from_step_6_and_their_writes_need_csrf() {
+    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command, page_path_of};
+    assert_eq!(CURRENT_BUILD_STEP, 6);
+    for (id, changes_state) in [
+        ("site.market.open", false),
+        ("site.market.filter", false),
+        ("site.market.list", true),
+        ("site.market.cancel", true),
+        ("site.market.buy", true),
+        ("site.trades.open", false),
+    ] {
+        let command = find_command(id).unwrap_or_else(|| panic!("{id} is registered"));
+        assert!(
+            !matches!(command.action, CommandAction::NotImplemented { .. }),
+            "{id} is implemented in step 6"
+        );
+        assert_eq!(command.action.changes_state(), changes_state, "{id}");
+        assert!(!command.action.is_owner_only(), "{id}");
+    }
+    assert_eq!(page_path_of("site.market.open"), "/market");
+    assert_eq!(page_path_of("site.trades.open"), "/trades");
+    assert!(
+        SITE_COMMANDS.iter().any(|command| matches!(
+            command.action,
+            CommandAction::NotImplemented { build_step: 7 }
+        )),
+        "a step-7 command stays registered as the scripts' later-step example"
     );
 }

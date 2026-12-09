@@ -89,8 +89,9 @@ pub async fn claim_test_faucet(
     })
 }
 
-/// An account's balance in the test environment, from the derived view (0 without entries).
-async fn balance_in(
+/// An account's balance in the test environment, from the derived view (0 without entries). Inside a
+/// transaction it sees that transaction's own entries (the step 6 buy reads it under the buyer's lock).
+pub(crate) async fn balance_in(
     executor: &mut sqlx::PgConnection,
     account_id: i64,
 ) -> Result<i64, CommandError> {
@@ -103,6 +104,15 @@ async fn balance_in(
     .await
     .map_err(|error| database_error("reading the balance", error))?;
     Ok(balance.unwrap_or(0))
+}
+
+/// An account's test balance (the marketplace page shows the viewer's).
+pub async fn load_balance(pool: &PgPool, account_id: i64) -> Result<i64, CommandError> {
+    let mut connection = pool
+        .acquire()
+        .await
+        .map_err(|error| database_error("reading the balance", error))?;
+    balance_in(&mut connection, account_id).await
 }
 
 /// One line of the wallet's history.

@@ -13,9 +13,26 @@ fn parse_reads_commands_and_directives_and_skips_comments() {
             ScriptLine::ExpectStatus(200),
             ScriptLine::ExpectText("a b".into()),
             ScriptLine::ExpectError("x".into()),
-            ScriptLine::Snapshot("home".into()),
+            ScriptLine::Snapshot {
+                name: "home".into(),
+                height: 800
+            },
         ]
     );
+    let tall = parse_script("snapshot game_page 1400").unwrap();
+    assert_eq!(
+        tall[0].line,
+        ScriptLine::Snapshot {
+            name: "game_page".into(),
+            height: 1400
+        }
+    );
+    for bad in ["snapshot x 10", "snapshot x 5000", "snapshot x tall"] {
+        assert!(
+            parse_script(bad).unwrap_err().contains("snapshot height"),
+            "{bad}"
+        );
+    }
 }
 
 #[test]
@@ -36,7 +53,7 @@ fn parse_errors_name_the_line() {
 #[tokio::test]
 async fn a_passing_script_runs_every_line() {
     let script = parse_script(
-        "site.market.open\nexpect_error not_implemented\nsite.home.open\nexpect_status 200\nexpect_text Welcome to Retreat\n",
+        "site.game.scores_report key {}\nexpect_error not_implemented\nsite.home.open\nexpect_status 200\nexpect_text Welcome to Retreat\n",
     )
     .unwrap();
     let written = run_script(&state_without_database(), &script, None)
@@ -48,7 +65,8 @@ async fn a_passing_script_runs_every_line() {
 #[tokio::test]
 async fn failures_name_the_line_and_what_to_do() {
     let state = state_without_database();
-    let unexpected_error = parse_script("site.home.open\nsite.market.open\n").unwrap();
+    let unexpected_error =
+        parse_script("site.home.open\nsite.game.scores_report key {}\n").unwrap();
     let message = run_script(&state, &unexpected_error, None)
         .await
         .unwrap_err();
