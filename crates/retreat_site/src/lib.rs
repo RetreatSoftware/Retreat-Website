@@ -18,6 +18,9 @@
 //!   `game_builds` (static build files); against PostgreSQL `games` (registration, catalog, game page),
 //!   `game_access` (server keys, issuing and verifying play tokens), `platform_secrets`; pages in
 //!   `game_pages`; the owner's commands in `owner_commands`.
+//! - Ledger and wallet (step 4): pure `ledger_rules` (test environment, faucet amount and window, sums,
+//!   formatting, integrity check); against PostgreSQL `wallet` (faucet claim, wallet view, ledger check
+//!   and its periodic job); the page in `wallet_pages`.
 
 pub mod account_rules;
 pub mod accounts;
@@ -35,6 +38,7 @@ pub mod game_pages;
 pub mod game_rules;
 pub mod games;
 pub mod html;
+pub mod ledger_rules;
 pub mod owner_commands;
 pub mod pages;
 pub mod password_hashing;
@@ -46,3 +50,5 @@ pub mod script_runner;
 pub mod server_keys;
 pub mod session_tokens;
 pub mod throwaway_postgres;
+pub mod wallet;
+pub mod wallet_pages;

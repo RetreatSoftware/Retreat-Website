@@ -412,3 +412,136 @@ a:focus-visible {
   color: var(--color-text-secondary);
   font-size: var(--font-size-small);
 }
+
+/* Wallet (build step 4): heading with the permanent test-balance label, balance card beside the faucet, history. */
+.wallet-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+
+.wallet-heading .page-title {
+  margin: 0;
+}
+
+/* The test-balance label: accent background so it is never missed (spec sections 4a and 7). */
+.test-balance-label {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  background: var(--color-accent);
+  color: var(--color-text);
+  border-radius: var(--size-radius);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  vertical-align: middle;
+}
+
+.wallet-layout {
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-grid-fraction)) var(--size-faucet-panel-width);
+  gap: var(--space-4);
+  align-items: stretch;
+  margin: 0 0 var(--space-5);
+}
+
+.wallet-balance,
+.faucet-panel {
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  padding: var(--space-4);
+}
+
+.wallet-balance__label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-medium);
+}
+
+.wallet-balance__amount {
+  margin: 0;
+  font-size: var(--font-size-balance);
+  font-weight: var(--font-weight-bold);
+}
+
+.faucet-panel__title {
+  margin: 0 0 var(--space-1);
+  font-weight: var(--font-weight-bold);
+}
+
+.faucet-panel__text,
+.faucet-panel__next {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.faucet-panel__next {
+  margin: var(--space-2) 0 0;
+}
+
+.faucet-panel__form {
+  margin: 0;
+}
+
+.faucet-panel__button {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: center;
+}
+
+.faucet-panel__button:disabled {
+  cursor: default;
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+
+.section-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-section-title);
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+}
+
+.ledger-table__head,
+.ledger-table__cell {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: var(--size-border) solid var(--color-border);
+}
+
+.ledger-table__head {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+.ledger-table__head--amount,
+.ledger-table__cell--amount {
+  text-align: right;
+  font-weight: var(--font-weight-bold);
+}
+
+.ledger-table__cell--tx {
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-small);
+}
+
+.ledger-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}

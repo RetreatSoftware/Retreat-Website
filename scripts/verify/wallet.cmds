@@ -1,0 +1,51 @@
+# Ledger and wallet with the test faucet (build step 4): the wallet needs an account, the empty wallet, a
+# faucet claim, a second claim the same day (refused), and the ledger integrity check.
+# PNGs: target/snapshots/wallet_empty.png, wallet_claimed.png.
+# Run: target/debug/retreat_site run-script scripts/verify/wallet.cmds
+#
+# Signed out: no wallet and no faucet.
+site.wallet.open
+expect_error not_signed_in
+site.wallet.faucet
+expect_error not_signed_in
+# Signed in: the empty wallet with the permanent test-balance label and the faucet open.
+site.account.signup wallet@example.com Wallet_Owner long-password-1
+expect_text href="/wallet" data-command="site.wallet.open"
+site.wallet.open
+expect_status 200
+expect_text data-test-balance-label>Test balance<
+expect_text data-wallet-balance="0"
+expect_text data-ledger-empty
+expect_text data-faucet-state="available"
+snapshot wallet_empty
+# The integrity check on an empty ledger.
+site.owner.ledger_check
+expect_text "total_supply":0
+# One claim mints 1,000 test RET with reason test_faucet.
+site.wallet.faucet
+expect_status 200
+expect_text data-wallet-balance="1000"
+expect_text +1,000 RET
+expect_text Test faucet
+expect_text data-faucet-state="claimed"
+expect_text data-test-balance-label>Test balance<
+snapshot wallet_claimed
+# A second claim the same UTC day is refused and mints nothing.
+site.wallet.faucet
+expect_error faucet_already_claimed
+site.wallet.open
+expect_text data-wallet-balance="1000"
+expect_text data-ledger-entry="1"
+# Supply equals test mints, sums match the balance view.
+site.owner.ledger_check
+expect_text "total_supply":1000
+expect_text "total_test_mints":1000
+expect_text "findings":[]
+# A second account claims its own.
+site.account.logout
+site.account.signup second@example.com Second_Player long-password-1
+site.wallet.faucet
+expect_text data-wallet-balance="1000"
+site.owner.ledger_check
+expect_text "total_supply":2000
+expect_text "accounts":2

@@ -126,8 +126,7 @@ fn account_commands_are_real_and_state_changing_ones_need_csrf() {
 
 #[test]
 fn game_commands_are_real_from_step_3_and_owner_commands_are_owner_only() {
-    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command};
-    assert_eq!(CURRENT_BUILD_STEP, 3);
+    use retreat_site::commands::find_command;
     for (id, changes_state, owner_only) in [
         ("site.catalog.open", false, false),
         ("site.catalog.filter", false, false),
@@ -158,9 +157,31 @@ async fn owner_commands_are_refused_over_http() {
         "site.owner.games_load x.toml",
         "site.owner.server_key_create arena",
         "site.owner.server_key_revoke arena",
+        "site.owner.ledger_check",
     ] {
         let (status, body) = run_command(&router, line).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{line}");
         assert_eq!(body["error"]["code"], ERROR_OPERATOR_ONLY, "{line}");
     }
+}
+
+#[test]
+fn wallet_commands_are_real_from_step_4_and_the_ledger_check_is_owner_only() {
+    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command, form_path_of, page_path_of};
+    assert_eq!(CURRENT_BUILD_STEP, 4);
+    for (id, changes_state, owner_only) in [
+        ("site.wallet.open", false, false),
+        ("site.wallet.faucet", true, false),
+        ("site.owner.ledger_check", false, true),
+    ] {
+        let command = find_command(id).unwrap_or_else(|| panic!("{id} is registered"));
+        assert!(
+            !matches!(command.action, CommandAction::NotImplemented { .. }),
+            "{id} is implemented in step 4"
+        );
+        assert_eq!(command.action.changes_state(), changes_state, "{id}");
+        assert_eq!(command.action.is_owner_only(), owner_only, "{id}");
+    }
+    assert_eq!(page_path_of("site.wallet.open"), "/wallet");
+    assert_eq!(form_path_of("site.wallet.faucet"), "/wallet/faucet");
 }

@@ -6,7 +6,7 @@
 //!                                           run a script against a throwaway PostgreSQL and a live local
 //!                                           server; PNGs go to <dir> (default target/snapshots)
 //!   retreat_site owner <command line>       run an owner command (`site.owner.*`: register games, create or
-//!                                           revoke server keys) against RETREAT_DATABASE_URL; prints the
+//!                                           revoke server keys, check the ledger) against RETREAT_DATABASE_URL; prints the
 //!                                           JSON answer (a new server key is shown only there, once)
 //!   retreat_site commands                   list every registered command
 //!
@@ -21,6 +21,7 @@ use retreat_site::database::{connect, run_migrations};
 use retreat_site::owner_commands::execute_owner_command;
 use retreat_site::script_runner::{SnapshotTarget, load_script, run_script};
 use retreat_site::throwaway_postgres::ThrowawayPostgres;
+use retreat_site::wallet::spawn_periodic_ledger_check;
 
 const USAGE: &str = "usage: retreat_site serve | retreat_site run-script <file.cmds> [--snapshot-dir <dir>] | retreat_site owner <command line> | retreat_site commands";
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
@@ -92,6 +93,8 @@ async fn serve() -> Result<(), String> {
     let bind = std::env::var("RETREAT_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_string());
     let pool = connect(&database_url).await?;
     run_migrations(&pool).await?;
+    // The periodic ledger integrity check (WEBSITE_SPEC.md section 9); stops with the process.
+    let _ledger_check = spawn_periodic_ledger_check(pool.clone());
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
         .map_err(|error| {

@@ -280,7 +280,8 @@ pub async fn run_script(
                     | CommandOutcome::PlayerVerified { .. }
                     | CommandOutcome::GamesLoaded { .. }
                     | CommandOutcome::ServerKeyCreated { .. }
-                    | CommandOutcome::ServerKeysRevoked { .. } => CurrentPage {
+                    | CommandOutcome::ServerKeysRevoked { .. }
+                    | CommandOutcome::LedgerChecked { .. } => CurrentPage {
                         path: "/api/v1/commands".to_string(),
                         status,
                         body,

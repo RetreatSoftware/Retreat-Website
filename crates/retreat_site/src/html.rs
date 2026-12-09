@@ -4,7 +4,7 @@
 use crate::accounts::AccountSummary;
 use crate::commands::{
     CATALOG_COMMAND_ID, HOME_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID,
-    SIGNUP_PAGE_COMMAND_ID, form_path_of, page_path_of,
+    SIGNUP_PAGE_COMMAND_ID, WALLET_COMMAND_ID, form_path_of, page_path_of,
 };
 use crate::config::SiteConfig;
 use crate::session_tokens::CSRF_FORM_FIELD;
@@ -76,19 +76,42 @@ pub fn render_page(
 
 /// The site header. Its `.site-logo` link is THE logo slot: the wordmark comes from the
 /// `--logo-wordmark` token, and the link dispatches `site.home.open` (its href is that command's page).
+/// Its navigation lists "Games" for everyone and "Wallet" when signed in (`render_site_nav`).
 /// Its account area shows "Sign in" and "Sign up" when signed out, and the display name with a sign-out
 /// button when signed in.
 pub fn render_site_header(config: &SiteConfig, viewer: &PageViewer) -> String {
     let platform = escape_html(&config.platform_name);
     let home_path = page_path_of(HOME_COMMAND_ID);
-    let catalog_path = page_path_of(CATALOG_COMMAND_ID);
+    let nav = render_site_nav(viewer);
     let account_area = render_header_account_area(viewer);
     format!(
         "<header class=\"site-header\"><div class=\"site-header__inner\">\
          <a class=\"site-logo\" href=\"{home_path}\" data-command=\"{HOME_COMMAND_ID}\" aria-label=\"{platform} home\"></a>\
-         <nav class=\"site-nav\" aria-label=\"Site\"><a class=\"site-nav__link\" href=\"{catalog_path}\" data-command=\"{CATALOG_COMMAND_ID}\">Games</a></nav>\
-         {account_area}</div></header>"
+         {nav}{account_area}</div></header>"
     )
+}
+
+/// The header's links: `(command id, text)` pairs from the registry; the wallet only when signed in
+/// (the wallet needs an account). The list is the one source; the nav re-flows with it.
+pub fn site_nav_links(viewer: &PageViewer) -> Vec<(&'static str, &'static str)> {
+    let mut links = vec![(CATALOG_COMMAND_ID, "Games")];
+    if viewer.account.is_some() {
+        links.push((WALLET_COMMAND_ID, "Wallet"));
+    }
+    links
+}
+
+fn render_site_nav(viewer: &PageViewer) -> String {
+    let links: String = site_nav_links(viewer)
+        .into_iter()
+        .map(|(command, text)| {
+            format!(
+                "<a class=\"site-nav__link\" href=\"{path}\" data-command=\"{command}\">{text}</a>",
+                path = page_path_of(command)
+            )
+        })
+        .collect();
+    format!("<nav class=\"site-nav\" aria-label=\"Site\">{links}</nav>")
 }
 
 fn render_header_account_area(viewer: &PageViewer) -> String {

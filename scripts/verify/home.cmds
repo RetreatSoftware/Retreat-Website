@@ -3,7 +3,7 @@
 # Run: target/debug/retreat_site run-script scripts/verify/home.cmds   (PNG: target/snapshots/home.png)
 site.health.check
 expect_text "status":"ok"
-site.wallet.open
+site.inventory.open
 expect_error not_implemented
 site.home.open
 expect_status 200

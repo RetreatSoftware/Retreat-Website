@@ -10,3 +10,4 @@ mod games;
 mod pages;
 mod script_runner;
 mod support;
+mod wallet;

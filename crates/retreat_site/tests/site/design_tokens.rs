@@ -10,10 +10,13 @@ use retreat_site::game_pages::{
 };
 use retreat_site::games::{GameMedia, PublishedGame};
 use retreat_site::html::PageViewer;
+use retreat_site::ledger_rules::{FaucetStatus, REASON_TEST_FAUCET};
 use retreat_site::pages::{
     LogInFormState, SignUpFormState, render_home_page, render_login_page, render_not_found_page,
     render_signup_page,
 };
+use retreat_site::wallet::{WalletEntry, WalletView};
+use retreat_site::wallet_pages::render_wallet_page;
 
 #[test]
 fn tokens_hold_the_identity_colors_and_the_logo_wordmark() {
@@ -93,6 +96,20 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
         render_game_page(&config, &signed_out, &game()),
         render_game_page(&config, &signed_in, &game()),
         render_play_page(&config, &signed_in, &game(), "rpt1.1.2.aa.bb"),
+        render_wallet_page(
+            &config,
+            &signed_in,
+            &wallet_view(FaucetStatus::Available),
+            None,
+        ),
+        render_wallet_page(
+            &config,
+            &signed_in,
+            &wallet_view(FaucetStatus::ClaimedToday {
+                seconds_until_next: 60,
+            }),
+            None,
+        ),
     ] {
         assert!(
             !page.contains("style="),
@@ -152,5 +169,20 @@ fn catalog_view() -> CatalogView {
             created_unix: 1,
         }],
         tags: vec!["shooter".into()],
+    }
+}
+
+fn wallet_view(faucet: FaucetStatus) -> WalletView {
+    WalletView {
+        balance: 1000,
+        entry_count: 1,
+        history: vec![WalletEntry {
+            entry_id: 1,
+            tx_id: 1,
+            delta: 1000,
+            reason: REASON_TEST_FAUCET.into(),
+            created_utc: "2026-12-09 10:00".into(),
+        }],
+        faucet,
     }
 }

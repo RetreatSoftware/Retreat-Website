@@ -9,6 +9,9 @@
 //! - `GET /games/{slug}` a published game's page (`site.game.open`)
 //! - `POST /games/{slug}/play` the Play form (CSRF, signed in): issues a play token and answers the Play
 //!   page (`site.game.play`), `Cache-Control: no-store`, `Referrer-Policy: no-referrer`
+//! - `GET /wallet` the signed-in account's wallet (`site.wallet.open`): test balance, history, faucet
+//! - `POST /wallet/faucet` the faucet form (CSRF, signed in): claims, then 303 to the wallet
+//!   (`site.wallet.faucet`); a refusal shows the wallet with the error
 //! - `GET /builds/{*path}` static game build files (`game_builds.rs`, decision D7)
 //! - `POST /api/v1/game/verify-token` the game server API: `Authorization: Bearer <server key>`, body
 //!   `{"token", "idempotency_key"?}`; answers `{"result": "allow", "player_id"}` or
@@ -54,9 +57,10 @@ use crate::accounts::{
 use crate::catalog_rules::{all_tags, apply_catalog_filter, parse_catalog_filter};
 use crate::commands::{
     CATALOG_PATH, CommandAction, CommandError, ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED,
-    GAME_PAGE_ROUTE, GAME_PLAY_ROUTE, HOME_COMMAND_ID, LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID,
-    LOGOUT_COMMAND_ID, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID, VERIFY_TOKEN_PATH, form_path_of,
-    game_page_path, game_play_path, not_implemented_error, page_path_of, parse_command_line,
+    FAUCET_COMMAND_ID, GAME_PAGE_ROUTE, GAME_PLAY_ROUTE, HOME_COMMAND_ID, LOGIN_COMMAND_ID,
+    LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID,
+    VERIFY_TOKEN_PATH, WALLET_COMMAND_ID, form_path_of, game_page_path, game_play_path,
+    not_implemented_error, page_path_of, parse_command_line,
 };
 use crate::config::SiteConfig;
 use crate::csrf::{CsrfToken, check_csrf, ensure_csrf_cookie};
@@ -75,6 +79,9 @@ use crate::game_rules::{
 };
 use crate::games::{GamesLoaded, PublishedGame, published_catalog_entries, published_game};
 use crate::html::{PageViewer, SITE_CSS_PATH, TOKENS_CSS_PATH};
+use crate::ledger_rules::{
+    ERROR_FAUCET_ALREADY_CLAIMED, ERROR_LEDGER_INCONSISTENT, IntegrityReport,
+};
 use crate::owner_commands::owner_only_error;
 use crate::pages::{
     LogInFormState, SignUpFormState, render_error_page, render_home_page, render_login_page,
@@ -84,6 +91,8 @@ use crate::rate_limit::{AccountRateLimits, GameRateLimits};
 use crate::session_tokens::{
     CSRF_HEADER, SESSION_COOKIE, cookie_value, session_clear_cookie, session_set_cookie,
 };
+use crate::wallet::{claim_test_faucet, load_wallet};
+use crate::wallet_pages::render_wallet_page;
 
 /// What every handler can read.
 #[derive(Clone)]
@@ -127,6 +136,8 @@ pub fn router(state: AppState) -> Router {
         .route(CATALOG_PATH, get(catalog_page))
         .route(GAME_PAGE_ROUTE, get(game_page))
         .route(GAME_PLAY_ROUTE, post(play_form))
+        .route(page_path_of(WALLET_COMMAND_ID), get(wallet_page))
+        .route(form_path_of(FAUCET_COMMAND_ID), post(faucet_form))
         .route("/builds/{*path}", get(build_file))
         .route(VERIFY_TOKEN_PATH, post(verify_token_api))
         .route("/health", get(health))
@@ -215,7 +226,8 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_SERVER_KEY_REVOKED => StatusCode::UNAUTHORIZED,
         ERROR_OPERATOR_ONLY | ERROR_TOKEN_WRONG_GAME => StatusCode::FORBIDDEN,
         ERROR_GAME_NOT_FOUND | ERROR_OWNER_NOT_FOUND => StatusCode::NOT_FOUND,
-        ERROR_EMAIL_TAKEN | ERROR_TOKEN_USED => StatusCode::CONFLICT,
+        ERROR_EMAIL_TAKEN | ERROR_TOKEN_USED | ERROR_FAUCET_ALREADY_CLAIMED => StatusCode::CONFLICT,
+        ERROR_LEDGER_INCONSISTENT => StatusCode::INTERNAL_SERVER_ERROR,
         ERROR_TOKEN_EXPIRED => StatusCode::GONE,
         ERROR_TOO_MANY_ATTEMPTS => StatusCode::TOO_MANY_REQUESTS,
         ERROR_TOKEN_INVALID
@@ -355,6 +367,86 @@ pub async fn start_play(
         play_token: issued.token,
         html,
     })
+}
+
+/// The signed-in account of a request, or `not_signed_in`.
+async fn require_account(
+    state: &AppState,
+    context: &RequestContext,
+) -> Result<crate::accounts::SignedInAccount, CommandError> {
+    signed_in_account(&state.pool, context.session_token.as_deref())
+        .await?
+        .ok_or_else(not_signed_in_error)
+}
+
+/// The wallet page for the request's account, with `error` (a refused claim) shown on it.
+async fn wallet_response(
+    state: &AppState,
+    context: &RequestContext,
+    status: StatusCode,
+    error: Option<&CommandError>,
+) -> Response {
+    let loaded = match require_account(state, context).await {
+        Ok(account) => load_wallet(&state.pool, account.id)
+            .await
+            .map(|view| (account, view)),
+        Err(error) => Err(error),
+    };
+    match loaded {
+        Ok((account, view)) => {
+            let viewer = PageViewer {
+                csrf_token: context.csrf.value.clone(),
+                account: Some(account.summary),
+            };
+            let html = render_wallet_page(&state.config, &viewer, &view, error);
+            let mut response = (status, Html(html)).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(load_error) => error_page(state, context, &load_error).await,
+    }
+}
+
+async fn wallet_page(State(state): State<AppState>, context: RequestContext) -> Response {
+    wallet_response(&state, &context, StatusCode::OK, None).await
+}
+
+/// Fields of the faucet form.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FaucetForm {
+    #[serde(default)]
+    pub csrf_token: String,
+}
+
+async fn faucet_form(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Form(form): Form<FaucetForm>,
+) -> Response {
+    let result = match check_csrf(&context.csrf, Some(&form.csrf_token)) {
+        Ok(()) => match require_account(&state, &context).await {
+            Ok(account) => claim_test_faucet(&state.pool, account.id).await.map(|_| ()),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(()) => {
+            let mut response = StatusCode::SEE_OTHER.into_response();
+            response.headers_mut().insert(
+                LOCATION,
+                HeaderValue::from_static(page_path_of(WALLET_COMMAND_ID)),
+            );
+            response
+        }
+        // Only a refused claim of a signed-in account is shown on the wallet; the rest on the error page.
+        Err(error) if error.code == ERROR_FAUCET_ALREADY_CLAIMED => {
+            wallet_response(&state, &context, status_of_error(error.code), Some(&error)).await
+        }
+        Err(error) => error_page(&state, &context, &error).await,
+    }
 }
 
 /// Headers of every answer that carries a play token: never cached, never leaked as a Referer.
@@ -734,6 +826,8 @@ pub enum CommandOutcome {
     ServerKeyCreated { created: CreatedServerKey },
     /// `site.owner.server_key_revoke`.
     ServerKeysRevoked { revoked: RevokedServerKeys },
+    /// `site.owner.ledger_check` when the ledger is consistent.
+    LedgerChecked { report: IntegrityReport },
 }
 
 /// A command's outcome plus the cookies it sets (session cookie after sign-in, cleared after sign-out).
@@ -896,10 +990,24 @@ pub async fn execute_command(
                 },
             ))
         }
+        CommandAction::OpenWallet { path } => {
+            require_account(state, context).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path: path.to_string(),
+            }))
+        }
+        CommandAction::ClaimFaucet { .. } => {
+            let account = require_account(state, context).await?;
+            claim_test_faucet(&state.pool, account.id).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path: page_path_of(WALLET_COMMAND_ID).to_string(),
+            }))
+        }
         CommandAction::SeedGames
         | CommandAction::LoadGames
         | CommandAction::CreateServerKey
-        | CommandAction::RevokeServerKey => Err(owner_only_error(call.command.id)),
+        | CommandAction::RevokeServerKey
+        | CommandAction::CheckLedger => Err(owner_only_error(call.command.id)),
         CommandAction::NotImplemented { build_step } => {
             Err(not_implemented_error(&call.command, build_step))
         }

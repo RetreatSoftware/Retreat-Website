@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 /// The build step this repository is at (WEBSITE_SPEC.md section 12). Raised by the step that implements more.
-pub const CURRENT_BUILD_STEP: u8 = 3;
+pub const CURRENT_BUILD_STEP: u8 = 4;
 
 /// The id of the home page command; the header logo dispatches it.
 pub const HOME_COMMAND_ID: &str = "site.home.open";
@@ -32,6 +32,15 @@ pub const GAMES_SEED_COMMAND_ID: &str = "site.owner.games_seed";
 pub const GAMES_LOAD_COMMAND_ID: &str = "site.owner.games_load";
 pub const SERVER_KEY_CREATE_COMMAND_ID: &str = "site.owner.server_key_create";
 pub const SERVER_KEY_REVOKE_COMMAND_ID: &str = "site.owner.server_key_revoke";
+/// Wallet command ids (build step 4).
+pub const WALLET_COMMAND_ID: &str = "site.wallet.open";
+pub const FAUCET_COMMAND_ID: &str = "site.wallet.faucet";
+/// Owner only: the ledger integrity check (WEBSITE_SPEC.md section 9).
+pub const LEDGER_CHECK_COMMAND_ID: &str = "site.owner.ledger_check";
+
+/// The wallet page (`GET`, signed in) and its faucet form (`POST`, CSRF, signed in; then the wallet).
+pub const WALLET_PATH: &str = "/wallet";
+pub const FAUCET_PATH: &str = "/wallet/faucet";
 
 /// The catalog page (`GET`, query `q`, `sort`, `tag`: `catalog_rules`).
 pub const CATALOG_PATH: &str = "/games";
@@ -90,6 +99,13 @@ pub enum CommandAction {
     CreateServerKey,
     /// Owner only: revokes a game's server key.
     RevokeServerKey,
+    /// Opens the signed-in account's wallet page at `path` (`not_signed_in` otherwise).
+    OpenWallet { path: &'static str },
+    /// Claims the test faucet for the signed-in account (`wallet::claim_test_faucet`), then opens the
+    /// wallet; its HTML form posts to `form_path`.
+    ClaimFaucet { form_path: &'static str },
+    /// Owner only: runs the ledger integrity check (`wallet::run_ledger_check`).
+    CheckLedger,
     /// Registered for a later build step; executing it fails with `not_implemented`.
     NotImplemented { build_step: u8 },
 }
@@ -107,12 +123,16 @@ impl CommandAction {
             | CommandAction::SeedGames
             | CommandAction::LoadGames
             | CommandAction::CreateServerKey
-            | CommandAction::RevokeServerKey => true,
+            | CommandAction::RevokeServerKey
+            | CommandAction::ClaimFaucet { .. } => true,
+            // The ledger check only reads.
             CommandAction::OpenPage { .. }
             | CommandAction::CheckHealth
             | CommandAction::WhoAmI
             | CommandAction::FilterCatalog
             | CommandAction::OpenGame
+            | CommandAction::OpenWallet { .. }
+            | CommandAction::CheckLedger
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -125,9 +145,12 @@ impl CommandAction {
             CommandAction::SeedGames
             | CommandAction::LoadGames
             | CommandAction::CreateServerKey
-            | CommandAction::RevokeServerKey => true,
+            | CommandAction::RevokeServerKey
+            | CommandAction::CheckLedger => true,
             CommandAction::OpenPage { .. }
             | CommandAction::CheckHealth
+            | CommandAction::OpenWallet { .. }
+            | CommandAction::ClaimFaucet { .. }
             | CommandAction::SignUp { .. }
             | CommandAction::LogIn { .. }
             | CommandAction::LogOut { .. }
@@ -267,16 +290,24 @@ pub const SITE_COMMANDS: &[SiteCommand] = &[
         action: CommandAction::WhoAmI,
     },
     SiteCommand {
-        id: "site.wallet.open",
+        id: WALLET_COMMAND_ID,
         arguments: &[],
-        summary: "Open the wallet (test balance)",
-        action: CommandAction::NotImplemented { build_step: 4 },
+        summary: "Open the wallet: test balance, ledger history, test faucet (signed in)",
+        action: CommandAction::OpenWallet { path: WALLET_PATH },
     },
     SiteCommand {
-        id: "site.wallet.faucet",
+        id: FAUCET_COMMAND_ID,
         arguments: &[],
-        summary: "Claim the test faucet",
-        action: CommandAction::NotImplemented { build_step: 4 },
+        summary: "Claim the test faucet: test RET once per account per UTC day (signed in; then opens the wallet)",
+        action: CommandAction::ClaimFaucet {
+            form_path: FAUCET_PATH,
+        },
+    },
+    SiteCommand {
+        id: LEDGER_CHECK_COMMAND_ID,
+        arguments: &[],
+        summary: "Owner: check the ledger (per-account sums match the balance view, supply equals test mints)",
+        action: CommandAction::CheckLedger,
     },
     SiteCommand {
         id: "site.inventory.open",
@@ -330,25 +361,26 @@ pub fn find_command(id: &str) -> Option<&'static SiteCommand> {
     SITE_COMMANDS.iter().find(|command| command.id == id)
 }
 
-/// The page path of an `OpenPage` command. Panics if `id` is not an `OpenPage` command: that is a bug
-/// in the caller's constant, not a runtime condition.
+/// The page path of an `OpenPage` or `OpenWallet` command. Panics on any other id: that is a bug in the
+/// caller's constant, not a runtime condition.
 pub fn page_path_of(id: &str) -> &'static str {
     match find_command(id).map(|command| command.action) {
-        Some(CommandAction::OpenPage { path }) => path,
+        Some(CommandAction::OpenPage { path } | CommandAction::OpenWallet { path }) => path,
         other => {
             panic!("page_path_of({id}): not an OpenPage command in SITE_COMMANDS (found {other:?})")
         }
     }
 }
 
-/// The form path of a `SignUp`, `LogIn` or `LogOut` command. Panics on any other id: a bug in the
+/// The form path of a `SignUp`, `LogIn`, `LogOut` or `ClaimFaucet` command. Panics on any other id: a bug in the
 /// caller's constant, not a runtime condition.
 pub fn form_path_of(id: &str) -> &'static str {
     match find_command(id).map(|command| command.action) {
         Some(
             CommandAction::SignUp { form_path }
             | CommandAction::LogIn { form_path }
-            | CommandAction::LogOut { form_path },
+            | CommandAction::LogOut { form_path }
+            | CommandAction::ClaimFaucet { form_path },
         ) => form_path,
         other => {
             panic!("form_path_of({id}): not a form command in SITE_COMMANDS (found {other:?})")

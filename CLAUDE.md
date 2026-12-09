@@ -13,8 +13,9 @@ Build step 1 (skeleton) is done (2026-12-09): workspace, config, design tokens, 
 check, home page, command registry, script runner with PNG snapshots, check runner, CI. Build step 2 (accounts and
 sessions) is done (2026-12-09): sign up, sign in, sign out with email and password, sessions, CSRF, rate limits,
 sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, Play with a play token, verify-token
-API) is done (2026-12-09); `CURRENT_BUILD_STEP` is 3. Next is step 4 (ledger and wallet). Do not implement beyond what is
-explicitly requested; each later build step is its own session. The full specification is
+API) is done (2026-12-09). Build step 4 (ledger and wallet with the test faucet, integrity check) is done
+(2026-12-09); `CURRENT_BUILD_STEP` is 4. Next is step 5 (item types, grant/consume API, inventory). Do not
+implement beyond what is explicitly requested; each later build step is its own session. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 
@@ -41,7 +42,8 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 - `target/debug/retreat_site serve` (needs `RETREAT_DATABASE_URL`; `RETREAT_BIND`, default `127.0.0.1:8080`).
 - `target/debug/retreat_site commands`: every registered command id.
 - `target/debug/retreat_site owner <command line>` (needs `RETREAT_DATABASE_URL`): the owner's commands,
-  e.g. `owner site.owner.games_load games.toml`, `owner site.owner.server_key_create arena` (prints the key once).
+  e.g. `owner site.owner.games_load games.toml`, `owner site.owner.server_key_create arena` (prints the key once),
+  `owner site.owner.ledger_check` (the ledger integrity check; exit 1 with every finding when inconsistent).
 
 ## Decisions (agent, build step 1, 2026-12-09)
 
@@ -174,6 +176,63 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   site makes at random (keys, tokens); the printed line keeps `${name}`, so secrets are not echoed.
   `scripts/verify/catalog.cmds` covers seeding, keys, catalog, filters, game pages, Play and the token flow.
 - **New dependency:** `hmac` 0.13 (already in the lock through sqlx; same `digest` 0.11). No lock-in.
+
+## Decisions (agent, build step 4, 2026-12-09)
+
+- **Schema** (migration `20261209000004_ledger.sql`): `ledger_environment` (`name`, `convertible`), `ledger_tx`
+  (`id`, `environment`, `kind`, `idempotency_key`, `created_at`; unique per environment and key), `ledger_entry`
+  (the spec's `id`, `tx_id`, `account_id`, `delta`, `reason`, `created_at`, plus `environment`), and the view
+  `ledger_balance` (`SUM(delta)` per environment and account). **No table stores a balance**; every balance is
+  read from the view. Amounts are `bigint` in the smallest unit; `delta` is non-zero and within +-10^12, so sums
+  cannot overflow. `account_id` has no `ON DELETE`: an account with ledger history cannot be deleted.
+- **Currency unit:** RET has no fractional unit: one unit is one whole RET, shown as `1,000 RET` (no decimals,
+  nothing that looks like a price). If step 7 needs a smaller unit, its migration rescales the stored deltas.
+- **Append-only is enforced by the database:** `BEFORE UPDATE OR DELETE` row triggers and `BEFORE TRUNCATE`
+  statement triggers on `ledger_entry`, `ledger_tx` and `ledger_environment` raise `... is append-only`. A mistake is
+  corrected by a new transaction. (Only a superuser switching off triggers can bypass it; the tests do that on
+  purpose to build corrupted states.)
+- **Balance rule enforced at commit** (deferred constraint triggers): every transaction has entries and sums to
+  zero, except a `test_faucet` transaction, which is exactly one positive entry with reason `test_faucet`; the reason
+  `test_faucet` is refused in any other kind. So step 6's buy (two entries summing to zero in one transaction) and a
+  later fee entry to a platform account (a third entry in the same zero-sum transaction, e.g. reasons `trade_buy`,
+  `trade_sale`, `trade_fee`) need no schema change; tested in `tests/site/wallet.rs`. `kind` and `reason` are free
+  lowercase words, so new kinds need no migration.
+- **Separate environment:** every transaction and entry carries `environment`; an entry's must equal its
+  transaction's (composite foreign key). The only environment is `test` (`ledger_rules::TEST_ENVIRONMENT`, the one
+  constant the code writes and filters with); a `CHECK` refuses any other environment name until step 7, and a test
+  environment can never be `convertible`. Nothing in the code converts a balance. A future real ledger is another
+  environment added by step 7's own migration (and preferably its own database); games and APIs do not change.
+- **Test faucet** (`site.wallet.faucet`, form `POST /wallet/faucet`): mints `FAUCET_AMOUNT` = 1,000 RET with reason
+  `test_faucet`, once per account per **UTC calendar day by the database clock** (next claim at 00:00 UTC). The only
+  way supply is created. **Idempotency:** the claim's `ledger_tx.idempotency_key` is
+  `test_faucet/<account_id>/<unix day>`, inserted `ON CONFLICT DO NOTHING` in the same transaction as its entry, so a
+  retried or concurrent claim finds the key taken and gets `faucet_already_claimed` (409, says when the next claim
+  opens) and nothing is minted twice (tested with two claims at once, five rounds). Signed-out claims get
+  `not_signed_in`; the command and the form need the CSRF token.
+- **Later economic writes follow the same shape:** insert the `ledger_tx` with its idempotency key `ON CONFLICT DO
+  NOTHING`, then its entries, in one transaction. A write that spends (step 6 buy) must first lock the spender's
+  `account` row (`SELECT ... FOR UPDATE`) and then sum its entries, so two spends at once cannot both see the old
+  balance (`wallet.rs` header).
+- **Wallet page** (`site.wallet.open`, `GET /wallet`, signed in, `Cache-Control: no-store`): balance, the faucet
+  (button, or "Claimed today" with the time to the next claim), the newest 50 entries (`WALLET_HISTORY_LIMIT`) with
+  UTC time, reason, transaction and amount. The "Test balance" label (`.test-balance-label`, accent background) is on
+  every render, next to the title and the balance, with the line that a test balance has no value and can never be
+  converted. No buy, withdraw or cash-out, no fiat symbols (a test asserts it). The header shows a "Wallet" link when
+  signed in (`html::site_nav_links`, the one list of header links). A refused form claim shows the wallet with the
+  error (409).
+- **Integrity check** (spec section 9; pure `ledger_rules::check_ledger_integrity`, read by `wallet::check_ledger`
+  in one repeatable-read snapshot): per-account entry sums match the `ledger_balance` view (and the view has no extra
+  rows), total supply (sum of every delta) equals total test mints (sum of `test_faucet` entries), every transaction
+  keeps the balance rule and has entries, every entry has a transaction, no balance is negative, each faucet
+  transaction pays the account its key names. It runs as the owner command `site.owner.ledger_check` (owner only, like
+  the other operator commands: CLI and scripts) and as a **periodic job** every hour inside `retreat_site serve`
+  (`LEDGER_CHECK_INTERVAL_SECS`, prints findings to stderr). Refusal `ledger_inconsistent` (500) lists every finding.
+  Tests build corrupted states (an unbalanced mint outside the faucet, a wrong balance view) and check they are found.
+  It loads the whole test ledger into memory; move the sums into SQL when the ledger gets large.
+- **Scripts:** `scripts/verify/wallet.cmds` (signed-out refusals, empty wallet, claim, second claim refused, the
+  integrity check, a second account). `home.cmds` and the script-runner tests now use `site.inventory.open` as their
+  example of a later-step stub.
+- **No new dependencies** (tokio's `time` feature for the periodic job).
 
 ## Decisions (approved by the user, 2026-12-09)
 

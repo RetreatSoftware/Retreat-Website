@@ -36,6 +36,8 @@
   --size-search-width: 320px;
   --size-grid-fraction: 1fr;
   --ratio-media: 16 / 9;
+  /* Wallet (build step 4) */
+  --size-faucet-panel-width: 320px;
 
   /* Typography: one system sans-serif stack, no font download */
   --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -44,6 +46,8 @@
   --font-size-small: 14px;
   --font-size-title: 32px;
   --font-size-logo: 22px;
+  --font-size-section-title: 20px;
+  --font-size-balance: 40px;
   --font-weight-bold: 700;
   --font-weight-medium: 600;
   --letter-spacing-logo: 3px;
