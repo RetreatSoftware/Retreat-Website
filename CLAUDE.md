@@ -32,7 +32,7 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 
 ## Still open (the user must decide before they are needed)
 
-- Currency name and brand identity (the platform name is "Retreat", decided 2026-12-09; a placeholder config value is used for the currency name until then).
+- Visual identity of the website (logo, colors, typography); neutral styling is used until then. Names are decided: platform "Retreat", currency "RET" (2026-12-09), each kept in one config value.
 - Currency model for step 7 (see above).
 - Moderation and highlighting policy, tradability rules beyond the game's own flag, monetization and developer
   revenue share.
