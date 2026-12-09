@@ -2,7 +2,8 @@
 //! token-styled classes only. Links and forms carry `data-command` (and `data-command-args` when the
 //! command takes arguments), and their href or action comes from the command registry's paths.
 //!
-//! Left out on purpose (later build steps, no placeholders): rankings, item types and listings.
+//! The game page shows the game's tradable item types (build step 5) when it has any. Left out on purpose
+//! (later build steps, no placeholders): rankings and open listings.
 
 use crate::catalog_rules::{CatalogEntry, CatalogFilter, CatalogSort};
 use crate::commands::{
@@ -13,6 +14,7 @@ use crate::config::SiteConfig;
 use crate::game_rules::MediaKind;
 use crate::games::PublishedGame;
 use crate::html::{PageViewer, csrf_hidden_field, escape_html, render_page};
+use crate::items::TradableItemType;
 use crate::play_tokens::PLAY_TOKEN_LIFETIME_SECS;
 
 /// What the catalog page shows.
@@ -221,19 +223,45 @@ fn render_play_panel(viewer: &PageViewer, game: &PublishedGame) -> String {
     )
 }
 
-/// A published game's page: title, tags, media, description and Play.
-pub fn render_game_page(config: &SiteConfig, viewer: &PageViewer, game: &PublishedGame) -> String {
+/// The game's tradable item types (spec section 4); nothing when it has none (no empty section).
+fn render_item_types(item_types: &[TradableItemType]) -> String {
+    if item_types.is_empty() {
+        return String::new();
+    }
+    let entries: String = item_types
+        .iter()
+        .map(|item_type| {
+            format!(
+                "<li class=\"item-type-list__entry\" data-item-type=\"{}\">{}</li>",
+                escape_html(&item_type.type_key),
+                escape_html(&item_type.name)
+            )
+        })
+        .collect();
+    format!(
+        "<section class=\"game-item-types\" aria-label=\"Tradable items\">         <h2 class=\"section-title\">Tradable items</h2>         <p class=\"game-item-types__text\">Items of this game that players can trade.</p>         <ul class=\"item-type-list\">{entries}</ul></section>"
+    )
+}
+
+/// A published game's page: title, tags, media, description, tradable item types and Play.
+pub fn render_game_page(
+    config: &SiteConfig,
+    viewer: &PageViewer,
+    game: &PublishedGame,
+    item_types: &[TradableItemType],
+) -> String {
     let body = format!(
         "<p class=\"breadcrumb\"><a href=\"{CATALOG_PATH}\" data-command=\"{CATALOG_COMMAND_ID}\">Games</a></p>\n\
          <h1 class=\"page-title\" data-game-slug=\"{slug}\">{title}</h1>\n{tags}\n\
          <div class=\"game-layout\"><div class=\"game-layout__main\">{media}\
-         <section class=\"game-description\" aria-label=\"About\">{description}</section></div>\
+         <section class=\"game-description\" aria-label=\"About\">{description}</section>{item_types}</div>\
          {play}</div>",
         slug = escape_html(&game.slug),
         title = escape_html(&game.title),
         tags = render_tag_chips(&game.tags),
         media = render_media(game),
         description = render_description(&game.description),
+        item_types = render_item_types(item_types),
         play = render_play_panel(viewer, game),
     );
     render_page(config, viewer, &game.title, &body)

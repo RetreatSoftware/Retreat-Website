@@ -36,7 +36,7 @@ fn parse_errors_name_the_line() {
 #[tokio::test]
 async fn a_passing_script_runs_every_line() {
     let script = parse_script(
-        "site.inventory.open\nexpect_error not_implemented\nsite.home.open\nexpect_status 200\nexpect_text Welcome to Retreat\n",
+        "site.market.open\nexpect_error not_implemented\nsite.home.open\nexpect_status 200\nexpect_text Welcome to Retreat\n",
     )
     .unwrap();
     let written = run_script(&state_without_database(), &script, None)
@@ -48,7 +48,7 @@ async fn a_passing_script_runs_every_line() {
 #[tokio::test]
 async fn failures_name_the_line_and_what_to_do() {
     let state = state_without_database();
-    let unexpected_error = parse_script("site.home.open\nsite.inventory.open\n").unwrap();
+    let unexpected_error = parse_script("site.home.open\nsite.market.open\n").unwrap();
     let message = run_script(&state, &unexpected_error, None)
         .await
         .unwrap_err();

@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 /// The build step this repository is at (WEBSITE_SPEC.md section 12). Raised by the step that implements more.
-pub const CURRENT_BUILD_STEP: u8 = 4;
+pub const CURRENT_BUILD_STEP: u8 = 5;
 
 /// The id of the home page command; the header logo dispatches it.
 pub const HOME_COMMAND_ID: &str = "site.home.open";
@@ -37,6 +37,23 @@ pub const WALLET_COMMAND_ID: &str = "site.wallet.open";
 pub const FAUCET_COMMAND_ID: &str = "site.wallet.faucet";
 /// Owner only: the ledger integrity check (WEBSITE_SPEC.md section 9).
 pub const LEDGER_CHECK_COMMAND_ID: &str = "site.owner.ledger_check";
+
+/// Inventory and item command ids (build step 5). The `site.game.item*` ones act as a game server, with the
+/// game's server key, like `site.game.verify_token`.
+pub const INVENTORY_COMMAND_ID: &str = "site.inventory.open";
+pub const ITEM_TYPES_DECLARE_COMMAND_ID: &str = "site.game.item_types_declare";
+pub const ITEMS_GRANT_COMMAND_ID: &str = "site.game.items_grant";
+pub const ITEMS_CONSUME_COMMAND_ID: &str = "site.game.items_consume";
+pub const ITEMS_LIST_COMMAND_ID: &str = "site.game.items_list";
+
+/// The inventory page (`GET`, signed in).
+pub const INVENTORY_PATH: &str = "/inventory";
+/// The game server item API (`Authorization: Bearer <server key>`): declare types (`POST`), grant (`POST`),
+/// consume (`POST`), a player's items (`GET ?player=<player id>`).
+pub const ITEM_TYPES_PATH: &str = "/api/v1/game/item-types";
+pub const ITEMS_GRANT_PATH: &str = "/api/v1/game/items/grant";
+pub const ITEMS_CONSUME_PATH: &str = "/api/v1/game/items/consume";
+pub const ITEMS_PATH: &str = "/api/v1/game/items";
 
 /// The wallet page (`GET`, signed in) and its faucet form (`POST`, CSRF, signed in; then the wallet).
 pub const WALLET_PATH: &str = "/wallet";
@@ -106,6 +123,18 @@ pub enum CommandAction {
     ClaimFaucet { form_path: &'static str },
     /// Owner only: runs the ledger integrity check (`wallet::run_ledger_check`).
     CheckLedger,
+    /// Opens the signed-in account's inventory page at `path` (`not_signed_in` otherwise).
+    OpenInventory { path: &'static str },
+    /// As a game server: declares or updates item types (`items::declare_item_types`, the same function
+    /// as `POST /api/v1/game/item-types`; the request argument is that JSON body).
+    DeclareItemTypes,
+    /// As a game server: grants a player an item (`items::grant_item`, `POST /api/v1/game/items/grant`).
+    GrantItem,
+    /// As a game server: consumes a player's item (`items::consume_item`, `POST /api/v1/game/items/consume`).
+    ConsumeItem,
+    /// As a game server: lists what a player holds in the game (`items::list_player_items`,
+    /// `GET /api/v1/game/items?player=<player id>`).
+    ListPlayerItems,
     /// Registered for a later build step; executing it fails with `not_implemented`.
     NotImplemented { build_step: u8 },
 }
@@ -124,7 +153,10 @@ impl CommandAction {
             | CommandAction::LoadGames
             | CommandAction::CreateServerKey
             | CommandAction::RevokeServerKey
-            | CommandAction::ClaimFaucet { .. } => true,
+            | CommandAction::ClaimFaucet { .. }
+            | CommandAction::DeclareItemTypes
+            | CommandAction::GrantItem
+            | CommandAction::ConsumeItem => true,
             // The ledger check only reads.
             CommandAction::OpenPage { .. }
             | CommandAction::CheckHealth
@@ -132,6 +164,8 @@ impl CommandAction {
             | CommandAction::FilterCatalog
             | CommandAction::OpenGame
             | CommandAction::OpenWallet { .. }
+            | CommandAction::OpenInventory { .. }
+            | CommandAction::ListPlayerItems
             | CommandAction::CheckLedger
             | CommandAction::NotImplemented { .. } => false,
         }
@@ -159,6 +193,11 @@ impl CommandAction {
             | CommandAction::OpenGame
             | CommandAction::PlayGame
             | CommandAction::VerifyPlayToken
+            | CommandAction::OpenInventory { .. }
+            | CommandAction::DeclareItemTypes
+            | CommandAction::GrantItem
+            | CommandAction::ConsumeItem
+            | CommandAction::ListPlayerItems
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -169,7 +208,9 @@ impl CommandAction {
 pub struct SiteCommand {
     /// Stable id, e.g. `site.catalog.open`.
     pub id: &'static str,
-    /// Names of the positional arguments, in order (e.g. `["slug"]`).
+    /// Names of the positional arguments, in order (e.g. `["slug"]`). A last name ending in `...`
+    /// (`REST_ARGUMENT_SUFFIX`, e.g. `"request..."`) takes the rest of the line, spaces included: how a
+    /// JSON request body is passed (`site.game.items_grant <server_key> <request...>`).
     pub arguments: &'static [&'static str],
     /// One line saying what the command does.
     pub summary: &'static str,
@@ -310,10 +351,36 @@ pub const SITE_COMMANDS: &[SiteCommand] = &[
         action: CommandAction::CheckLedger,
     },
     SiteCommand {
-        id: "site.inventory.open",
+        id: INVENTORY_COMMAND_ID,
         arguments: &[],
-        summary: "Open the inventory",
-        action: CommandAction::NotImplemented { build_step: 5 },
+        summary: "Open the inventory: the account's items by game, with state (signed in)",
+        action: CommandAction::OpenInventory {
+            path: INVENTORY_PATH,
+        },
+    },
+    SiteCommand {
+        id: ITEM_TYPES_DECLARE_COMMAND_ID,
+        arguments: &["server_key", "request..."],
+        summary: "As a game server: declare or update item types; request is the JSON body of POST /api/v1/game/item-types",
+        action: CommandAction::DeclareItemTypes,
+    },
+    SiteCommand {
+        id: ITEMS_GRANT_COMMAND_ID,
+        arguments: &["server_key", "request..."],
+        summary: "As a game server: grant a player an item; request is the JSON body of POST /api/v1/game/items/grant",
+        action: CommandAction::GrantItem,
+    },
+    SiteCommand {
+        id: ITEMS_CONSUME_COMMAND_ID,
+        arguments: &["server_key", "request..."],
+        summary: "As a game server: consume a player's item; request is the JSON body of POST /api/v1/game/items/consume",
+        action: CommandAction::ConsumeItem,
+    },
+    SiteCommand {
+        id: ITEMS_LIST_COMMAND_ID,
+        arguments: &["server_key", "player_id"],
+        summary: "As a game server: list what a player holds in the game (listed items are unavailable)",
+        action: CommandAction::ListPlayerItems,
     },
     SiteCommand {
         id: "site.market.open",
@@ -361,11 +428,15 @@ pub fn find_command(id: &str) -> Option<&'static SiteCommand> {
     SITE_COMMANDS.iter().find(|command| command.id == id)
 }
 
-/// The page path of an `OpenPage` or `OpenWallet` command. Panics on any other id: that is a bug in the
+/// The page path of an `OpenPage`, `OpenWallet` or `OpenInventory` command. Panics on any other id: that is a bug in the
 /// caller's constant, not a runtime condition.
 pub fn page_path_of(id: &str) -> &'static str {
     match find_command(id).map(|command| command.action) {
-        Some(CommandAction::OpenPage { path } | CommandAction::OpenWallet { path }) => path,
+        Some(
+            CommandAction::OpenPage { path }
+            | CommandAction::OpenWallet { path }
+            | CommandAction::OpenInventory { path },
+        ) => path,
         other => {
             panic!("page_path_of({id}): not an OpenPage command in SITE_COMMANDS (found {other:?})")
         }
@@ -388,9 +459,40 @@ pub fn form_path_of(id: &str) -> &'static str {
     }
 }
 
+/// The suffix of an argument name that takes the rest of the line (see `SiteCommand::arguments`).
+pub const REST_ARGUMENT_SUFFIX: &str = "...";
+
+/// True when the command's last argument takes the rest of the line.
+pub fn takes_rest_of_line(command: &SiteCommand) -> bool {
+    command
+        .arguments
+        .last()
+        .is_some_and(|name| name.ends_with(REST_ARGUMENT_SUFFIX))
+}
+
+/// Splits `text` into at most `count` arguments: whitespace-separated words, the last one taking the rest
+/// of the text (trimmed). Pure.
+fn split_with_rest(text: &str, count: usize) -> Vec<String> {
+    let mut arguments = Vec::new();
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        if arguments.len() + 1 == count {
+            arguments.push(rest.trim_end().to_string());
+            break;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        arguments.push(rest[..end].to_string());
+        rest = rest[end..].trim_start();
+    }
+    arguments
+}
+
 /// Parses `<id> [arguments...]` (whitespace-separated) and checks the id and the argument count.
 pub fn parse_command_line(line: &str) -> Result<CommandCall, CommandError> {
-    let mut words = line.split_whitespace();
+    let trimmed = line.trim_start();
+    let id_end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    let after_id = &trimmed[id_end..];
+    let mut words = trimmed[..id_end].split_whitespace();
     let Some(id) = words.next() else {
         return Err(CommandError {
             code: ERROR_EMPTY_LINE,
@@ -408,7 +510,11 @@ pub fn parse_command_line(line: &str) -> Result<CommandCall, CommandError> {
             ),
         });
     };
-    let arguments: Vec<String> = words.map(str::to_string).collect();
+    let arguments: Vec<String> = if takes_rest_of_line(command) {
+        split_with_rest(after_id, command.arguments.len())
+    } else {
+        after_id.split_whitespace().map(str::to_string).collect()
+    };
     if arguments.len() != command.arguments.len() {
         return Err(CommandError {
             code: ERROR_WRONG_ARGUMENTS,

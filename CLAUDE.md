@@ -14,7 +14,8 @@ check, home page, command registry, script runner with PNG snapshots, check runn
 sessions) is done (2026-12-09): sign up, sign in, sign out with email and password, sessions, CSRF, rate limits,
 sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, Play with a play token, verify-token
 API) is done (2026-12-09). Build step 4 (ledger and wallet with the test faucet, integrity check) is done
-(2026-12-09); `CURRENT_BUILD_STEP` is 4. Next is step 5 (item types, grant/consume API, inventory). Do not
+(2026-12-09). Build step 5 (item types, grant/consume API, inventory) is done (2026-12-09); `CURRENT_BUILD_STEP` is
+5. Next is step 6 (marketplace: list, cancel, buy). Do not
 implement beyond what is explicitly requested; each later build step is its own session. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
@@ -233,6 +234,64 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   integrity check, a second account). `home.cmds` and the script-runner tests now use `site.inventory.open` as their
   example of a later-step stub.
 - **No new dependencies** (tokio's `time` feature for the periodic job).
+
+## Decisions (agent, build step 5, 2026-12-09)
+
+- **Grant needs a declared type, not a tradable one** (orchestrator decision, 2026-12-09): spec 5.2 says grant
+  checks "declared and tradable", but sections 6 and 10 need non-tradable items to exist (listing one is refused).
+  So grant requires the type to be declared by the calling game; `item_type.tradable` is stored and governs only
+  listing (step 6). Tradability rules beyond the game's own flag stay open with the user.
+- **Schema** (migration `20261209000005_items.sql`): `item_type` (PK `game_id, type_key`; `name`, `tradable`,
+  `schema_version` >= 1), `item` (`id`, `game_id`, `type_key`, `owner_account`, `state` owned/listed/consumed,
+  `attributes` jsonb object <= 4096 bytes; FK `(game_id, type_key)` -> `item_type`, so a game can never hold an item
+  of another game's type), `item_event` (append-only history and THE idempotency record: `item_id`, `game_id`,
+  `account_id`, `kind`, `idempotency_key`, unique per `(game_id, kind, idempotency_key)`; UPDATE/DELETE/TRUNCATE
+  refused by triggers), `game_player` (per-game player id -> account). `item.owner_account` and `item.state` are
+  THE ownership record; nothing caches them. sqlx has no `json` feature: attributes are bound as text and cast
+  `::jsonb`, read as `attributes::text`.
+- **Player id to account** (`game_access::account_of_player`): player ids are HMACs and cannot be reversed, so the
+  platform records `game_player (game_id, player_id, account_id)` when a verify hands the id to the game. A game can
+  only address players whose play token it verified; another game's player id or a never-seen one is
+  `player_unknown` (404). The account id is never accepted (`p_` + 32 hex only).
+- **API** (`items.rs`, routes in `app.rs`, server key as `Authorization: Bearer`; answers JSON or
+  `{"error": {"code", "message"}}`, `Cache-Control: no-store`):
+  `POST /api/v1/game/item-types` `{"schema_version", "types": [{"type_key", "name", "tradable"}]}` answers
+  `{"schema_version", "inserted", "updated", "unchanged"}`; `POST /api/v1/game/items/grant`
+  `{"player_id", "type_key", "idempotency_key", "attributes"?}` answers `{"item": {...}, "replayed"}`;
+  `POST /api/v1/game/items/consume` `{"player_id", "item_id", "idempotency_key"}` answers `{"item_id", "replayed"}`;
+  `GET /api/v1/game/items?player=P` answers `{"player_id", "items": [{"item_id", "type_key", "state", "available",
+  "attributes"}]}` (owned = available, listed = unavailable, consumed left out). No game API changes a balance or
+  moves an item between accounts (tested: ledger untouched, `/api/v1/game/balance` and `.../items/transfer` 404).
+- **Schema-version rule** (`item_rules::plan_type_declaration`, per type): new type inserted; a known type changes
+  only with a higher `schema_version`; the same version with the same name and tradable is a retry (unchanged, so
+  declarations are idempotent by version, no idempotency key needed); anything else `schema_version_not_increased`.
+  A declaration is all or nothing, runs with the game row locked, and never deletes a type (items refer to it).
+  Type keys `^[a-z][a-z0-9_]*$` <= 40; names 1-60 characters; 1-200 types per call.
+- **Grant/consume idempotency:** every grant and consume carries an `idempotency_key` (1-128 characters). The write
+  and its `item_event` are one transaction; a retry with the same key answers the first result (`replayed: true`);
+  the same key for a different write is `idempotency_key_reused` (409). Concurrent grants with one key: the second
+  waits on the unique index, then rolls its own item back (tested 5 rounds). Consume locks the item row first, then
+  checks the key, so two consumes at once with one key both answer OK and consume once (tested).
+- **Consume rule** (`item_rules::check_consume`): another game's item (or none) is `item_not_found` (404, reveals
+  nothing), another player's `item_not_owned` (403), a listed one `item_listed` (409), a consumed one
+  `item_consumed` (409). Item states: only owned is usable in the game; owned and listed are "held".
+- **Other refusals:** `invalid_item_request` 400 (body or shape), `item_type_not_declared` 422, `player_unknown` 404,
+  `too_many_attempts` 429, server key `server_key_*` 401 as in step 3.
+- **Rate limit:** `GRANT_PER_GAME` 600 grants per minute per game id (in memory like the others; keyed by game, so a
+  key rotation does not reset it). Consume and declarations are not limited.
+- **Attributes (D4):** a JSON object, at most 4096 bytes as compact JSON (also a database CHECK); absent means `{}`.
+  The platform stores and shows them; it does not interpret them.
+- **Inventory page** (`site.inventory.open`, `GET /inventory`, signed in, `no-store`): held items (owned, listed)
+  grouped by game (games by title, items oldest first), each with name, state chip (listed in the accent color),
+  Tradable / Not tradable, and attributes. Consumed items are not shown. No "List for sale" (step 6). The header
+  shows "Inventory" when signed in. The **game page** lists the game's tradable item types (none: no section).
+- **Commands:** `site.game.item_types_declare <server_key> <request...>`, `site.game.items_grant <server_key>
+  <request...>`, `site.game.items_consume <server_key> <request...>` (state-changing, CSRF) and
+  `site.game.items_list <server_key> <player_id>` run the same functions as the HTTP API, for scripts. A last
+  argument name ending in `...` (`commands::REST_ARGUMENT_SUFFIX`) takes the rest of the line, spaces included, so
+  the JSON body is passed as is. `home.cmds` and the script-runner tests now use `site.market.open` (step 6) as
+  their example of a later-step stub. `scripts/verify/inventory.cmds` covers the whole flow and its refusals.
+- **No new dependencies.**
 
 ## Decisions (approved by the user, 2026-12-09)
 

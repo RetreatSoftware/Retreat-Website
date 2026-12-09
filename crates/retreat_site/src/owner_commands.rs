@@ -48,6 +48,11 @@ pub async fn execute_owner_command(
         | CommandAction::OpenGame
         | CommandAction::PlayGame
         | CommandAction::VerifyPlayToken
+        | CommandAction::OpenInventory { .. }
+        | CommandAction::DeclareItemTypes
+        | CommandAction::GrantItem
+        | CommandAction::ConsumeItem
+        | CommandAction::ListPlayerItems
         | CommandAction::NotImplemented { .. } => Err(CommandError {
             code: ERROR_OPERATOR_ONLY,
             message: format!(

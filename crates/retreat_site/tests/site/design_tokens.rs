@@ -10,6 +10,9 @@ use retreat_site::game_pages::{
 };
 use retreat_site::games::{GameMedia, PublishedGame};
 use retreat_site::html::PageViewer;
+use retreat_site::inventory_pages::render_inventory_page;
+use retreat_site::item_rules::ItemState;
+use retreat_site::items::{InventoryGame, InventoryItem, InventoryView, TradableItemType};
 use retreat_site::ledger_rules::{FaucetStatus, REASON_TEST_FAUCET};
 use retreat_site::pages::{
     LogInFormState, SignUpFormState, render_home_page, render_login_page, render_not_found_page,
@@ -93,8 +96,10 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
         render_signup_page(&config, &signed_out, &SignUpFormState::default()),
         render_login_page(&config, &signed_out, &LogInFormState::default()),
         render_catalog_page(&config, &signed_out, &catalog_view()),
-        render_game_page(&config, &signed_out, &game()),
-        render_game_page(&config, &signed_in, &game()),
+        render_game_page(&config, &signed_out, &game(), &[]),
+        render_game_page(&config, &signed_in, &game(), &item_types()),
+        render_inventory_page(&config, &signed_in, &InventoryView { games: Vec::new() }),
+        render_inventory_page(&config, &signed_in, &inventory_view()),
         render_play_page(&config, &signed_in, &game(), "rpt1.1.2.aa.bb"),
         render_wallet_page(
             &config,
@@ -169,6 +174,41 @@ fn catalog_view() -> CatalogView {
             created_unix: 1,
         }],
         tags: vec!["shooter".into()],
+    }
+}
+
+fn item_types() -> Vec<TradableItemType> {
+    vec![TradableItemType {
+        type_key: "iron_sword".to_string(),
+        name: "Iron Sword".to_string(),
+    }]
+}
+
+fn inventory_view() -> InventoryView {
+    InventoryView {
+        games: vec![InventoryGame {
+            slug: "arena".to_string(),
+            title: "Arena".to_string(),
+            published: true,
+            items: vec![
+                InventoryItem {
+                    item_id: 1,
+                    type_key: "iron_sword".to_string(),
+                    type_name: "Iron Sword".to_string(),
+                    tradable: true,
+                    state: ItemState::Owned,
+                    attributes: serde_json::json!({"damage": 12, "<b>": "<i>"}),
+                },
+                InventoryItem {
+                    item_id: 2,
+                    type_key: "quest_key".to_string(),
+                    type_name: "Quest Key".to_string(),
+                    tradable: false,
+                    state: ItemState::Listed,
+                    attributes: serde_json::json!({}),
+                },
+            ],
+        }],
     }
 }
 

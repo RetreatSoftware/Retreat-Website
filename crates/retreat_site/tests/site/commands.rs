@@ -167,8 +167,7 @@ async fn owner_commands_are_refused_over_http() {
 
 #[test]
 fn wallet_commands_are_real_from_step_4_and_the_ledger_check_is_owner_only() {
-    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command, form_path_of, page_path_of};
-    assert_eq!(CURRENT_BUILD_STEP, 4);
+    use retreat_site::commands::{find_command, form_path_of, page_path_of};
     for (id, changes_state, owner_only) in [
         ("site.wallet.open", false, false),
         ("site.wallet.faucet", true, false),
@@ -184,4 +183,55 @@ fn wallet_commands_are_real_from_step_4_and_the_ledger_check_is_owner_only() {
     }
     assert_eq!(page_path_of("site.wallet.open"), "/wallet");
     assert_eq!(form_path_of("site.wallet.faucet"), "/wallet/faucet");
+}
+
+#[test]
+fn item_commands_are_real_from_step_5_and_game_writes_need_csrf() {
+    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command, page_path_of};
+    assert_eq!(CURRENT_BUILD_STEP, 5);
+    for (id, changes_state) in [
+        ("site.inventory.open", false),
+        ("site.game.item_types_declare", true),
+        ("site.game.items_grant", true),
+        ("site.game.items_consume", true),
+        ("site.game.items_list", false),
+    ] {
+        let command = find_command(id).unwrap_or_else(|| panic!("{id} is registered"));
+        assert!(
+            !matches!(command.action, CommandAction::NotImplemented { .. }),
+            "{id} is implemented in step 5"
+        );
+        assert_eq!(command.action.changes_state(), changes_state, "{id}");
+        assert!(!command.action.is_owner_only(), "{id}");
+    }
+    assert_eq!(page_path_of("site.inventory.open"), "/inventory");
+}
+
+#[test]
+fn a_rest_argument_takes_the_rest_of_the_line_with_spaces() {
+    let call = parse_command_line(
+        "site.game.items_grant rsk_1   {\"player_id\": \"p_1\", \"type_key\": \"iron_sword\"}  ",
+    )
+    .unwrap();
+    assert_eq!(
+        call.arguments,
+        vec![
+            "rsk_1".to_string(),
+            "{\"player_id\": \"p_1\", \"type_key\": \"iron_sword\"}".to_string()
+        ]
+    );
+    let missing = parse_command_line("site.game.items_grant rsk_1").unwrap_err();
+    assert_eq!(missing.code, ERROR_WRONG_ARGUMENTS);
+    assert!(
+        missing.message.contains("<request...>"),
+        "{}",
+        missing.message
+    );
+    // Commands without a rest argument still refuse extra words.
+    assert_eq!(
+        parse_command_line("site.game.items_list rsk_1 p_1 extra")
+            .unwrap_err()
+            .code,
+        ERROR_WRONG_ARGUMENTS
+    );
 }

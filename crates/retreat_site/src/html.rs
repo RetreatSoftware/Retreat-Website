@@ -3,8 +3,8 @@
 
 use crate::accounts::AccountSummary;
 use crate::commands::{
-    CATALOG_COMMAND_ID, HOME_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID,
-    SIGNUP_PAGE_COMMAND_ID, WALLET_COMMAND_ID, form_path_of, page_path_of,
+    CATALOG_COMMAND_ID, HOME_COMMAND_ID, INVENTORY_COMMAND_ID, LOGIN_PAGE_COMMAND_ID,
+    LOGOUT_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID, WALLET_COMMAND_ID, form_path_of, page_path_of,
 };
 use crate::config::SiteConfig;
 use crate::session_tokens::CSRF_FORM_FIELD;
@@ -76,7 +76,7 @@ pub fn render_page(
 
 /// The site header. Its `.site-logo` link is THE logo slot: the wordmark comes from the
 /// `--logo-wordmark` token, and the link dispatches `site.home.open` (its href is that command's page).
-/// Its navigation lists "Games" for everyone and "Wallet" when signed in (`render_site_nav`).
+/// Its navigation lists "Games" for everyone and "Wallet" and "Inventory" when signed in (`render_site_nav`).
 /// Its account area shows "Sign in" and "Sign up" when signed out, and the display name with a sign-out
 /// button when signed in.
 pub fn render_site_header(config: &SiteConfig, viewer: &PageViewer) -> String {
@@ -91,12 +91,13 @@ pub fn render_site_header(config: &SiteConfig, viewer: &PageViewer) -> String {
     )
 }
 
-/// The header's links: `(command id, text)` pairs from the registry; the wallet only when signed in
-/// (the wallet needs an account). The list is the one source; the nav re-flows with it.
+/// The header's links: `(command id, text)` pairs from the registry; the wallet and the inventory only when
+/// signed in (they need an account). The list is the one source; the nav re-flows with it.
 pub fn site_nav_links(viewer: &PageViewer) -> Vec<(&'static str, &'static str)> {
     let mut links = vec![(CATALOG_COMMAND_ID, "Games")];
     if viewer.account.is_some() {
         links.push((WALLET_COMMAND_ID, "Wallet"));
+        links.push((INVENTORY_COMMAND_ID, "Inventory"));
     }
     links
 }

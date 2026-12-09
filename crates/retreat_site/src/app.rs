@@ -12,10 +12,17 @@
 //! - `GET /wallet` the signed-in account's wallet (`site.wallet.open`): test balance, history, faucet
 //! - `POST /wallet/faucet` the faucet form (CSRF, signed in): claims, then 303 to the wallet
 //!   (`site.wallet.faucet`); a refusal shows the wallet with the error
+//! - `GET /inventory` the signed-in account's inventory (`site.inventory.open`): items by game, with state
 //! - `GET /builds/{*path}` static game build files (`game_builds.rs`, decision D7)
 //! - `POST /api/v1/game/verify-token` the game server API: `Authorization: Bearer <server key>`, body
 //!   `{"token", "idempotency_key"?}`; answers `{"result": "allow", "player_id"}` or
 //!   `{"result": "deny", "error": {"code", "message"}}` with the status of `status_of_error`
+//! - The game server item API (`Authorization: Bearer <server key>`; answers JSON, or
+//!   `{"error": {"code", "message"}}` with the status of `status_of_error`; `items.rs`):
+//!   `POST /api/v1/game/item-types` body `{"schema_version", "types": [{"type_key", "name", "tradable"}]}`;
+//!   `POST /api/v1/game/items/grant` body `{"player_id", "type_key", "idempotency_key", "attributes"?}`;
+//!   `POST /api/v1/game/items/consume` body `{"player_id", "item_id", "idempotency_key"}`;
+//!   `GET /api/v1/game/items?player=<player id>`
 //! - `GET /health` JSON health: service, database, migrations
 //! - `GET /assets/tokens.css`, `GET /assets/site.css` the stylesheets (compiled in)
 //! - `GET /api/v1/session` JSON `{"csrf_token", "account"}`: the CSRF token for state-changing calls and
@@ -34,7 +41,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::connect_info::ConnectInfo;
-use axum::extract::{FromRequestParts, Path, RawQuery, State};
+use axum::extract::{FromRequestParts, Path, Query, RawQuery, State};
 use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, COOKIE, LOCATION, REFERRER_POLICY, SET_COOKIE,
 };
@@ -57,7 +64,8 @@ use crate::accounts::{
 use crate::catalog_rules::{all_tags, apply_catalog_filter, parse_catalog_filter};
 use crate::commands::{
     CATALOG_PATH, CommandAction, CommandError, ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED,
-    FAUCET_COMMAND_ID, GAME_PAGE_ROUTE, GAME_PLAY_ROUTE, HOME_COMMAND_ID, LOGIN_COMMAND_ID,
+    FAUCET_COMMAND_ID, GAME_PAGE_ROUTE, GAME_PLAY_ROUTE, HOME_COMMAND_ID, INVENTORY_COMMAND_ID,
+    ITEM_TYPES_PATH, ITEMS_CONSUME_PATH, ITEMS_GRANT_PATH, ITEMS_PATH, LOGIN_COMMAND_ID,
     LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID,
     VERIFY_TOKEN_PATH, WALLET_COMMAND_ID, form_path_of, game_page_path, game_play_path,
     not_implemented_error, page_path_of, parse_command_line,
@@ -79,6 +87,17 @@ use crate::game_rules::{
 };
 use crate::games::{GamesLoaded, PublishedGame, published_catalog_entries, published_game};
 use crate::html::{PageViewer, SITE_CSS_PATH, TOKENS_CSS_PATH};
+use crate::inventory_pages::render_inventory_page;
+use crate::item_rules::{
+    ERROR_IDEMPOTENCY_KEY_REUSED, ERROR_INVALID_ITEM_REQUEST, ERROR_ITEM_CONSUMED,
+    ERROR_ITEM_LISTED, ERROR_ITEM_NOT_FOUND, ERROR_ITEM_NOT_OWNED, ERROR_ITEM_TYPE_NOT_DECLARED,
+    ERROR_PLAYER_UNKNOWN, ERROR_SCHEMA_VERSION_NOT_INCREASED,
+};
+use crate::items::{
+    ConsumeItemRequest, ConsumedItem, DeclareItemTypesRequest, GrantItemRequest, GrantedItem,
+    ItemTypesDeclared, PlayerItems, consume_item, declare_item_types, grant_item,
+    list_player_items, load_inventory, tradable_item_types,
+};
 use crate::ledger_rules::{
     ERROR_FAUCET_ALREADY_CLAIMED, ERROR_LEDGER_INCONSISTENT, IntegrityReport,
 };
@@ -138,6 +157,11 @@ pub fn router(state: AppState) -> Router {
         .route(GAME_PLAY_ROUTE, post(play_form))
         .route(page_path_of(WALLET_COMMAND_ID), get(wallet_page))
         .route(form_path_of(FAUCET_COMMAND_ID), post(faucet_form))
+        .route(page_path_of(INVENTORY_COMMAND_ID), get(inventory_page))
+        .route(ITEM_TYPES_PATH, post(item_types_api))
+        .route(ITEMS_GRANT_PATH, post(items_grant_api))
+        .route(ITEMS_CONSUME_PATH, post(items_consume_api))
+        .route(ITEMS_PATH, get(items_list_api))
         .route("/builds/{*path}", get(build_file))
         .route(VERIFY_TOKEN_PATH, post(verify_token_api))
         .route("/health", get(health))
@@ -224,9 +248,21 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_SERVER_KEY_MISSING
         | ERROR_SERVER_KEY_UNKNOWN
         | ERROR_SERVER_KEY_REVOKED => StatusCode::UNAUTHORIZED,
-        ERROR_OPERATOR_ONLY | ERROR_TOKEN_WRONG_GAME => StatusCode::FORBIDDEN,
-        ERROR_GAME_NOT_FOUND | ERROR_OWNER_NOT_FOUND => StatusCode::NOT_FOUND,
-        ERROR_EMAIL_TAKEN | ERROR_TOKEN_USED | ERROR_FAUCET_ALREADY_CLAIMED => StatusCode::CONFLICT,
+        ERROR_OPERATOR_ONLY | ERROR_TOKEN_WRONG_GAME | ERROR_ITEM_NOT_OWNED => {
+            StatusCode::FORBIDDEN
+        }
+        ERROR_GAME_NOT_FOUND
+        | ERROR_OWNER_NOT_FOUND
+        | ERROR_PLAYER_UNKNOWN
+        | ERROR_ITEM_NOT_FOUND => StatusCode::NOT_FOUND,
+        ERROR_EMAIL_TAKEN
+        | ERROR_TOKEN_USED
+        | ERROR_FAUCET_ALREADY_CLAIMED
+        | ERROR_SCHEMA_VERSION_NOT_INCREASED
+        | ERROR_ITEM_LISTED
+        | ERROR_ITEM_CONSUMED
+        | ERROR_IDEMPOTENCY_KEY_REUSED => StatusCode::CONFLICT,
+        ERROR_ITEM_TYPE_NOT_DECLARED => StatusCode::UNPROCESSABLE_ENTITY,
         ERROR_LEDGER_INCONSISTENT => StatusCode::INTERNAL_SERVER_ERROR,
         ERROR_TOKEN_EXPIRED => StatusCode::GONE,
         ERROR_TOO_MANY_ATTEMPTS => StatusCode::TOO_MANY_REQUESTS,
@@ -234,7 +270,8 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_INVALID_SLUG
         | ERROR_INVALID_GAME
         | ERROR_GAMES_FILE
-        | ERROR_INVALID_CATALOG_FILTER => StatusCode::BAD_REQUEST,
+        | ERROR_INVALID_CATALOG_FILTER
+        | ERROR_INVALID_ITEM_REQUEST => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -327,10 +364,16 @@ async fn game_page(
     context: RequestContext,
     Path(slug): Path<String>,
 ) -> Response {
-    match published_game(&state.pool, &slug).await {
-        Ok(game) => {
+    let loaded = match published_game(&state.pool, &slug).await {
+        Ok(game) => tradable_item_types(&state.pool, game.id)
+            .await
+            .map(|types| (game, types)),
+        Err(error) => Err(error),
+    };
+    match loaded {
+        Ok((game, item_types)) => {
             page_for_viewer(&state, &context, StatusCode::OK, |viewer| {
-                render_game_page(&state.config, viewer, &game)
+                render_game_page(&state.config, viewer, &game, &item_types)
             })
             .await
         }
@@ -447,6 +490,129 @@ async fn faucet_form(
         }
         Err(error) => error_page(&state, &context, &error).await,
     }
+}
+
+async fn inventory_page(State(state): State<AppState>, context: RequestContext) -> Response {
+    let loaded = match require_account(&state, &context).await {
+        Ok(account) => load_inventory(&state.pool, account.id)
+            .await
+            .map(|view| (account, view)),
+        Err(error) => Err(error),
+    };
+    match loaded {
+        Ok((account, view)) => {
+            let viewer = PageViewer {
+                csrf_token: context.csrf.value.clone(),
+                account: Some(account.summary),
+            };
+            let html = render_inventory_page(&state.config, &viewer, &view);
+            let mut response = (StatusCode::OK, Html(html)).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => error_page(&state, &context, &error).await,
+    }
+}
+
+/// The server key of a game server request (`Authorization: Bearer <key>`).
+fn server_key_of(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(crate::server_keys::bearer_key)
+}
+
+/// Parses the JSON body of an item API call; `usage` is the body shape the message shows.
+pub fn parse_item_request<T: serde::de::DeserializeOwned>(
+    body: &str,
+    usage: &str,
+) -> Result<T, CommandError> {
+    serde_json::from_str(body).map_err(|error| CommandError {
+        code: ERROR_INVALID_ITEM_REQUEST,
+        message: format!("the body must be JSON {usage}: {error}"),
+    })
+}
+
+pub const ITEM_TYPES_USAGE: &str = "{\"schema_version\": 1, \"types\": [{\"type_key\": \"iron_sword\", \"name\": \"Iron Sword\", \"tradable\": true}]}";
+pub const ITEMS_GRANT_USAGE: &str = "{\"player_id\": \"p_...\", \"type_key\": \"iron_sword\", \"idempotency_key\": \"...\", \"attributes\": {}}";
+pub const ITEMS_CONSUME_USAGE: &str =
+    "{\"player_id\": \"p_...\", \"item_id\": 1, \"idempotency_key\": \"...\"}";
+
+/// A game API answer: the value as JSON, or `{"error"}` with its status; never cached.
+fn game_api_response<T: Serialize>(result: Result<T, CommandError>) -> Response {
+    let mut response = match result {
+        Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+        Err(error) => (
+            status_of_error(error.code),
+            Json(CommandErrorBody { error }),
+        )
+            .into_response(),
+    };
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn item_types_api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let result = match parse_item_request::<DeclareItemTypesRequest>(&body, ITEM_TYPES_USAGE) {
+        Ok(request) => declare_item_types(&state.pool, server_key_of(&headers), &request).await,
+        Err(error) => Err(error),
+    };
+    game_api_response(result)
+}
+
+async fn items_grant_api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let result = match parse_item_request::<GrantItemRequest>(&body, ITEMS_GRANT_USAGE) {
+        Ok(request) => {
+            grant_item(
+                &state.pool,
+                &state.game_limits,
+                server_key_of(&headers),
+                &request,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    game_api_response(result)
+}
+
+async fn items_consume_api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let result = match parse_item_request::<ConsumeItemRequest>(&body, ITEMS_CONSUME_USAGE) {
+        Ok(request) => consume_item(&state.pool, server_key_of(&headers), &request).await,
+        Err(error) => Err(error),
+    };
+    game_api_response(result)
+}
+
+/// Query of `GET /api/v1/game/items`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ItemsQuery {
+    #[serde(default)]
+    pub player: String,
+}
+
+async fn items_list_api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ItemsQuery>,
+) -> Response {
+    game_api_response(list_player_items(&state.pool, server_key_of(&headers), &query.player).await)
 }
 
 /// Headers of every answer that carries a play token: never cached, never leaked as a Referer.
@@ -801,7 +967,7 @@ async fn health(State(state): State<AppState>) -> Response {
 }
 
 /// The result of a command that ran.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CommandOutcome {
     /// The command opens this page; a browser or script then loads `path`.
@@ -828,10 +994,18 @@ pub enum CommandOutcome {
     ServerKeysRevoked { revoked: RevokedServerKeys },
     /// `site.owner.ledger_check` when the ledger is consistent.
     LedgerChecked { report: IntegrityReport },
+    /// `site.game.item_types_declare`: the same answer as `POST /api/v1/game/item-types`.
+    ItemTypesDeclared { declared: ItemTypesDeclared },
+    /// `site.game.items_grant`: the same answer as `POST /api/v1/game/items/grant`.
+    ItemGranted { granted: GrantedItem },
+    /// `site.game.items_consume`: the same answer as `POST /api/v1/game/items/consume`.
+    ItemConsumed { consumed: ConsumedItem },
+    /// `site.game.items_list`: the same answer as `GET /api/v1/game/items?player=P`.
+    PlayerItems { player_items: PlayerItems },
 }
 
 /// A command's outcome plus the cookies it sets (session cookie after sign-in, cleared after sign-out).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CommandResult {
     pub outcome: CommandOutcome,
     pub set_cookies: Vec<String>,
@@ -1002,6 +1176,46 @@ pub async fn execute_command(
             Ok(CommandResult::without_cookies(CommandOutcome::Page {
                 path: page_path_of(WALLET_COMMAND_ID).to_string(),
             }))
+        }
+        CommandAction::OpenInventory { path } => {
+            require_account(state, context).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path: path.to_string(),
+            }))
+        }
+        CommandAction::DeclareItemTypes => {
+            let request = parse_item_request(&arguments[1], ITEM_TYPES_USAGE)?;
+            let declared = declare_item_types(&state.pool, Some(&arguments[0]), &request).await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::ItemTypesDeclared { declared },
+            ))
+        }
+        CommandAction::GrantItem => {
+            let request = parse_item_request(&arguments[1], ITEMS_GRANT_USAGE)?;
+            let granted = grant_item(
+                &state.pool,
+                &state.game_limits,
+                Some(&arguments[0]),
+                &request,
+            )
+            .await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::ItemGranted { granted },
+            ))
+        }
+        CommandAction::ConsumeItem => {
+            let request = parse_item_request(&arguments[1], ITEMS_CONSUME_USAGE)?;
+            let consumed = consume_item(&state.pool, Some(&arguments[0]), &request).await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::ItemConsumed { consumed },
+            ))
+        }
+        CommandAction::ListPlayerItems => {
+            let player_items =
+                list_player_items(&state.pool, Some(&arguments[0]), &arguments[1]).await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::PlayerItems { player_items },
+            ))
         }
         CommandAction::SeedGames
         | CommandAction::LoadGames

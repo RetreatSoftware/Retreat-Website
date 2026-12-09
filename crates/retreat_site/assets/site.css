@@ -545,3 +545,119 @@ a:focus-visible {
   color: var(--color-text-secondary);
   font-size: var(--font-size-small);
 }
+
+/* Game page tradable item types (build step 5). */
+.game-item-types {
+  margin: var(--space-4) 0 0;
+}
+
+.game-item-types__text {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.item-type-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.item-type-list__entry {
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  font-weight: var(--font-weight-medium);
+}
+
+/* Inventory (build step 5): one section per game, a grid of item cards with state chips and attributes. */
+.inventory-game {
+  margin: 0 0 var(--space-5);
+}
+
+.inventory-game__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.inventory-game__link {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.inventory-game__link:hover {
+  text-decoration: underline;
+}
+
+.inventory-game__count {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+.item-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-card-min-width), var(--size-grid-fraction)));
+  gap: var(--space-3);
+}
+
+.item-card {
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  padding: var(--space-3);
+}
+
+.item-card__name {
+  margin: 0 0 var(--space-2);
+  font-weight: var(--font-weight-bold);
+}
+
+.item-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.item-chip {
+  padding: 0 var(--space-2);
+  background: var(--color-raised);
+  border-radius: var(--size-radius);
+  font-size: var(--font-size-small);
+}
+
+.item-chip--listed {
+  background: var(--color-accent);
+  font-weight: var(--font-weight-bold);
+}
+
+.item-attributes {
+  margin: var(--space-3) 0 0;
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--font-size-small);
+}
+
+.item-attributes__row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.item-attributes__name {
+  color: var(--color-text-secondary);
+}
+
+.item-attributes__value {
+  margin: 0;
+}

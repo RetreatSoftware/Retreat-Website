@@ -1,0 +1,100 @@
+# Item types, grant/consume API and the inventory (build step 5). A game server (the arena's key) declares a
+# tradable and a non-tradable type, grants items to a player who signed up and pressed Play (play token ->
+# per-game player id), consumes one, and is refused for an undeclared type, a consumed item, the wrong
+# player, another game's player and a revoked key. Nothing touches a balance.
+# PNGs: target/snapshots/inventory_empty.png, inventory_items.png, game_page_item_types.png.
+# Run: target/debug/retreat_site run-script scripts/verify/inventory.cmds
+#
+# The owner seeds the games and creates the arena's and the crawler's server keys.
+site.owner.games_seed
+site.owner.server_key_create arena
+remember key created.server_key
+site.owner.server_key_create dungeon-crawler
+remember crawler_key created.server_key
+# Signed out: no inventory.
+site.inventory.open
+expect_error not_signed_in
+# A player signs up: the inventory is empty and the header links it.
+site.account.signup items@example.com Item_Player long-password-1
+site.inventory.open
+expect_status 200
+expect_text data-inventory-empty
+expect_text data-command="site.inventory.open">Inventory<
+snapshot inventory_empty
+# The player presses Play; the arena's server verifies the token and learns the per-game player id.
+site.game.play arena
+remember token play_token
+site.game.verify_token ${key} ${token}
+remember player player_id
+# The arena declares its item types: one tradable, one not.
+site.game.item_types_declare ${key} {"schema_version": 1, "types": [{"type_key": "iron_sword", "name": "Iron Sword", "tradable": true}, {"type_key": "ember_potion", "name": "Ember Potion", "tradable": true}, {"type_key": "quest_key", "name": "Quest Key", "tradable": false}]}
+expect_text "inserted":3
+# The same declaration again changes nothing; a change at the same schema version is refused.
+site.game.item_types_declare ${key} {"schema_version": 1, "types": [{"type_key": "iron_sword", "name": "Iron Sword", "tradable": true}]}
+expect_text "unchanged":1
+site.game.item_types_declare ${key} {"schema_version": 1, "types": [{"type_key": "iron_sword", "name": "Steel Sword", "tradable": true}]}
+expect_error schema_version_not_increased
+# Grants: a sword with attributes, a potion and a quest key (non-tradable items are grantable).
+site.game.items_grant ${key} {"player_id": "${player}", "type_key": "iron_sword", "idempotency_key": "drop-1", "attributes": {"damage": 12, "rarity": "common"}}
+expect_text "state":"owned"
+remember sword granted.item.item_id
+site.game.items_grant ${key} {"player_id": "${player}", "type_key": "ember_potion", "idempotency_key": "drop-2", "attributes": {"heal": 25}}
+site.game.items_grant ${key} {"player_id": "${player}", "type_key": "quest_key", "idempotency_key": "drop-3"}
+remember quest_key granted.item.item_id
+# A retried grant answers the first item and grants nothing new; the same key for another grant is refused.
+site.game.items_grant ${key} {"player_id": "${player}", "type_key": "iron_sword", "idempotency_key": "drop-1", "attributes": {"damage": 12, "rarity": "common"}}
+expect_text "replayed":true
+site.game.items_grant ${key} {"player_id": "${player}", "type_key": "quest_key", "idempotency_key": "drop-1"}
+expect_error idempotency_key_reused
+# An undeclared type, and the crawler's key naming the arena's player or type, are refused.
+site.game.items_grant ${key} {"player_id": "${player}", "type_key": "dragon_egg", "idempotency_key": "drop-4"}
+expect_error item_type_not_declared
+site.game.items_grant ${crawler_key} {"player_id": "${player}", "type_key": "iron_sword", "idempotency_key": "drop-1"}
+expect_error player_unknown
+site.game.items_consume ${crawler_key} {"player_id": "${player}", "item_id": ${sword}, "idempotency_key": "use-0"}
+expect_error player_unknown
+# The player uses the quest key in the game; using it again is refused, a retry of the same consume is not.
+site.game.items_consume ${key} {"player_id": "${player}", "item_id": ${quest_key}, "idempotency_key": "use-1"}
+expect_text "replayed":false
+site.game.items_consume ${key} {"player_id": "${player}", "item_id": ${quest_key}, "idempotency_key": "use-1"}
+expect_text "replayed":true
+site.game.items_consume ${key} {"player_id": "${player}", "item_id": ${quest_key}, "idempotency_key": "use-2"}
+expect_error item_consumed
+# What the platform says the player holds: the sword and the potion, both available.
+site.game.items_list ${key} ${player}
+expect_text "type_key":"iron_sword"
+expect_text "type_key":"ember_potion"
+expect_text "available":true
+# The inventory: the arena's two held items with state, tradability and attributes.
+site.inventory.open
+expect_status 200
+expect_text data-inventory-game="arena"
+expect_text Iron Sword
+expect_text Ember Potion
+expect_text data-item-state="owned"
+expect_text damage
+snapshot inventory_items
+# The game page shows the arena's tradable item types (not the quest key).
+site.game.open arena
+expect_text Tradable items
+expect_text data-item-type="iron_sword"
+expect_text data-item-type="ember_potion"
+snapshot game_page_item_types
+# A second player cannot have the first player's sword consumed.
+site.account.logout
+site.account.signup other@example.com Other_Player long-password-1
+site.game.play arena
+remember token2 play_token
+site.game.verify_token ${key} ${token2}
+remember player2 player_id
+site.game.items_consume ${key} {"player_id": "${player2}", "item_id": ${sword}, "idempotency_key": "use-3"}
+expect_error item_not_owned
+site.inventory.open
+expect_text data-inventory-empty
+# A revoked key is refused.
+site.owner.server_key_revoke arena
+site.game.items_list ${key} ${player}
+expect_error server_key_revoked
+# No item call touched a balance: the ledger is still empty.
+site.owner.ledger_check
+expect_text "total_supply":0

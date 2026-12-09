@@ -46,6 +46,13 @@ pub const VERIFY_PER_KEY: RateLimit = RateLimit {
     window_secs: 60,
 };
 
+/// Item grants per game (build step 5; keyed by game id, so a key rotation does not reset it). A game grants
+/// on drops and rewards; 600 a minute stops a runaway or abusive server from flooding the item table.
+pub const GRANT_PER_GAME: RateLimit = RateLimit {
+    max_events: 600,
+    window_secs: 60,
+};
+
 /// Above this many keys, expired windows are dropped on the next record.
 const PRUNE_ABOVE_KEYS: usize = 10_000;
 
@@ -139,13 +146,20 @@ impl Default for AccountRateLimits {
 pub struct GameRateLimits {
     started: Instant,
     pub verify_per_key: Mutex<RateLimiter>,
+    pub grant_per_game: Mutex<RateLimiter>,
 }
 
 impl GameRateLimits {
     pub fn new() -> Self {
+        Self::with_limits(VERIFY_PER_KEY, GRANT_PER_GAME)
+    }
+
+    /// Other limits than the configured ones (tests reach a limit without hundreds of calls).
+    pub fn with_limits(verify_per_key: RateLimit, grant_per_game: RateLimit) -> Self {
         Self {
             started: Instant::now(),
-            verify_per_key: Mutex::new(RateLimiter::new(VERIFY_PER_KEY)),
+            verify_per_key: Mutex::new(RateLimiter::new(verify_per_key)),
+            grant_per_game: Mutex::new(RateLimiter::new(grant_per_game)),
         }
     }
 
@@ -218,6 +232,8 @@ mod tests {
     #[test]
     fn the_configured_limits_are_sane() {
         for limit in [
+            GRANT_PER_GAME,
+            VERIFY_PER_KEY,
             SIGNUP_PER_IP,
             SIGNUP_PER_EMAIL,
             LOGIN_PER_IP,

@@ -278,9 +278,46 @@ pub async fn verify_play_token(
         None => explain_unspendable(pool, &hash, game_id, idempotency_key).await?,
     };
     let derivation = platform_secret(pool, PLAYER_ID_DERIVATION).await?;
-    Ok(VerifiedPlayer {
-        player_id: derive_player_id(&derivation, game_id, account_id),
-    })
+    let player_id = derive_player_id(&derivation, game_id, account_id);
+    remember_game_player(pool, game_id, &player_id, account_id).await?;
+    Ok(VerifiedPlayer { player_id })
+}
+
+/// Records which account a per-game player id belongs to (`game_player`), the first time the platform hands
+/// the id to the game. The id cannot be reversed (an HMAC), so this map is how the item API finds the
+/// account of a player the game names; a game can only address players that played it.
+async fn remember_game_player(
+    pool: &PgPool,
+    game_id: i64,
+    player_id: &str,
+    account_id: i64,
+) -> Result<(), CommandError> {
+    sqlx::query(
+        "INSERT INTO game_player (game_id, player_id, account_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(game_id)
+    .bind(player_id)
+    .bind(account_id)
+    .execute(pool)
+    .await
+    .map_err(|error| database_error("recording the player id", error))?;
+    Ok(())
+}
+
+/// The account of the per-game `player_id` of `game_id`, or `player_unknown` (the game never verified a
+/// play token of this player, or the id is another game's).
+pub async fn account_of_player(
+    pool: &PgPool,
+    game_id: i64,
+    player_id: &str,
+) -> Result<i64, CommandError> {
+    sqlx::query_scalar("SELECT account_id FROM game_player WHERE game_id = $1 AND player_id = $2")
+        .bind(game_id)
+        .bind(player_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| database_error("reading the player id", error))?
+        .ok_or_else(|| crate::item_rules::player_unknown_error(player_id))
 }
 
 /// Why a signed token could not be spent; or its account when this is a retry of the verify that spent it

@@ -281,7 +281,11 @@ pub async fn run_script(
                     | CommandOutcome::GamesLoaded { .. }
                     | CommandOutcome::ServerKeyCreated { .. }
                     | CommandOutcome::ServerKeysRevoked { .. }
-                    | CommandOutcome::LedgerChecked { .. } => CurrentPage {
+                    | CommandOutcome::LedgerChecked { .. }
+                    | CommandOutcome::ItemTypesDeclared { .. }
+                    | CommandOutcome::ItemGranted { .. }
+                    | CommandOutcome::ItemConsumed { .. }
+                    | CommandOutcome::PlayerItems { .. } => CurrentPage {
                         path: "/api/v1/commands".to_string(),
                         status,
                         body,

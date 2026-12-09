@@ -21,6 +21,9 @@
 //! - Ledger and wallet (step 4): pure `ledger_rules` (test environment, faucet amount and window, sums,
 //!   formatting, integrity check); against PostgreSQL `wallet` (faucet claim, wallet view, ledger check
 //!   and its periodic job); the page in `wallet_pages`.
+//! - Items and inventory (step 5): pure `item_rules` (shapes, schema-version rule, item states, consume
+//!   rule, refusal codes); against PostgreSQL `items` (declare types, grant, consume, a player's items,
+//!   the inventory, a game's tradable types); the page in `inventory_pages`.
 
 pub mod account_rules;
 pub mod accounts;
@@ -38,6 +41,9 @@ pub mod game_pages;
 pub mod game_rules;
 pub mod games;
 pub mod html;
+pub mod inventory_pages;
+pub mod item_rules;
+pub mod items;
 pub mod ledger_rules;
 pub mod owner_commands;
 pub mod pages;
