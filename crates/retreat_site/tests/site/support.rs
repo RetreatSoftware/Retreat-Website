@@ -12,10 +12,7 @@ use tower::ServiceExt;
 /// A router whose database is never reachable (port 1): for pages that must not need it.
 pub fn router_without_database() -> Router {
     let pool = connect_lazy("postgres://postgres@127.0.0.1:1/none").expect("lazy pool");
-    router(AppState {
-        config: SiteConfig::compiled().expect("config"),
-        pool,
-    })
+    router(AppState::new(SiteConfig::compiled().unwrap(), pool))
 }
 
 /// Sends a request; `json` is the body of a POST. Returns status and body text.

@@ -9,10 +9,24 @@
 use serde::Serialize;
 
 /// The build step this repository is at (WEBSITE_SPEC.md section 12). Raised by the step that implements more.
-pub const CURRENT_BUILD_STEP: u8 = 1;
+pub const CURRENT_BUILD_STEP: u8 = 2;
 
 /// The id of the home page command; the header logo dispatches it.
 pub const HOME_COMMAND_ID: &str = "site.home.open";
+/// Account command ids (build step 2); the header and the account forms dispatch them.
+pub const SIGNUP_PAGE_COMMAND_ID: &str = "site.signup_page.open";
+pub const LOGIN_PAGE_COMMAND_ID: &str = "site.login_page.open";
+pub const SIGNUP_COMMAND_ID: &str = "site.account.signup";
+pub const LOGIN_COMMAND_ID: &str = "site.account.login";
+pub const LOGOUT_COMMAND_ID: &str = "site.account.logout";
+pub const WHOAMI_COMMAND_ID: &str = "site.account.whoami";
+
+/// Where the account pages live. `GET` shows the form, `POST` submits it (the same path), so a form's
+/// `action` and its command's page are one value.
+pub const SIGNUP_PATH: &str = "/signup";
+pub const LOGIN_PATH: &str = "/login";
+/// `POST` only: the sign-out form of the header.
+pub const LOGOUT_PATH: &str = "/logout";
 
 /// What a command does when executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +35,32 @@ pub enum CommandAction {
     OpenPage { path: &'static str },
     /// Reports the service and database health (same data as `GET /health`).
     CheckHealth,
+    /// Creates an account and signs it in (`accounts::sign_up`); its HTML form posts to `form_path`.
+    SignUp { form_path: &'static str },
+    /// Signs in (`accounts::log_in`); its HTML form posts to `form_path`.
+    LogIn { form_path: &'static str },
+    /// Signs out (`accounts::log_out`); its HTML form posts to `form_path`.
+    LogOut { form_path: &'static str },
+    /// Reports the signed-in account, or fails with `not_signed_in`.
+    WhoAmI,
     /// Registered for a later build step; executing it fails with `not_implemented`.
     NotImplemented { build_step: u8 },
+}
+
+impl CommandAction {
+    /// True for commands that change state. They need the CSRF token (`csrf.rs`): the `x-retreat-csrf`
+    /// header through the command API, the `csrf_token` field in a form.
+    pub fn changes_state(self) -> bool {
+        match self {
+            CommandAction::SignUp { .. }
+            | CommandAction::LogIn { .. }
+            | CommandAction::LogOut { .. } => true,
+            CommandAction::OpenPage { .. }
+            | CommandAction::CheckHealth
+            | CommandAction::WhoAmI
+            | CommandAction::NotImplemented { .. } => false,
+        }
+    }
 }
 
 /// One registered command.
@@ -70,16 +108,48 @@ pub const SITE_COMMANDS: &[SiteCommand] = &[
         action: CommandAction::NotImplemented { build_step: 3 },
     },
     SiteCommand {
-        id: "site.account.signup",
+        id: SIGNUP_PAGE_COMMAND_ID,
         arguments: &[],
-        summary: "Create an account",
-        action: CommandAction::NotImplemented { build_step: 2 },
+        summary: "Open the sign-up page",
+        action: CommandAction::OpenPage { path: SIGNUP_PATH },
     },
     SiteCommand {
-        id: "site.account.login",
+        id: LOGIN_PAGE_COMMAND_ID,
         arguments: &[],
-        summary: "Sign in",
-        action: CommandAction::NotImplemented { build_step: 2 },
+        summary: "Open the sign-in page",
+        action: CommandAction::OpenPage { path: LOGIN_PATH },
+    },
+    // Command arguments are split on whitespace, so a display name given here has no spaces; the
+    // sign-up form accepts spaces.
+    SiteCommand {
+        id: SIGNUP_COMMAND_ID,
+        arguments: &["email", "display_name", "password"],
+        summary: "Create an account and sign in (then opens the home page)",
+        action: CommandAction::SignUp {
+            form_path: SIGNUP_PATH,
+        },
+    },
+    SiteCommand {
+        id: LOGIN_COMMAND_ID,
+        arguments: &["email", "password"],
+        summary: "Sign in with email and password (then opens the home page)",
+        action: CommandAction::LogIn {
+            form_path: LOGIN_PATH,
+        },
+    },
+    SiteCommand {
+        id: LOGOUT_COMMAND_ID,
+        arguments: &[],
+        summary: "Sign out (then opens the home page)",
+        action: CommandAction::LogOut {
+            form_path: LOGOUT_PATH,
+        },
+    },
+    SiteCommand {
+        id: WHOAMI_COMMAND_ID,
+        arguments: &[],
+        summary: "Report the signed-in account",
+        action: CommandAction::WhoAmI,
     },
     SiteCommand {
         id: "site.wallet.open",
@@ -152,6 +222,21 @@ pub fn page_path_of(id: &str) -> &'static str {
         Some(CommandAction::OpenPage { path }) => path,
         other => {
             panic!("page_path_of({id}): not an OpenPage command in SITE_COMMANDS (found {other:?})")
+        }
+    }
+}
+
+/// The form path of a `SignUp`, `LogIn` or `LogOut` command. Panics on any other id: a bug in the
+/// caller's constant, not a runtime condition.
+pub fn form_path_of(id: &str) -> &'static str {
+    match find_command(id).map(|command| command.action) {
+        Some(
+            CommandAction::SignUp { form_path }
+            | CommandAction::LogIn { form_path }
+            | CommandAction::LogOut { form_path },
+        ) => form_path,
+        other => {
+            panic!("form_path_of({id}): not a form command in SITE_COMMANDS (found {other:?})")
         }
     }
 }

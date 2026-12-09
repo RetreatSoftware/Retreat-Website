@@ -15,3 +15,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Argon2id password hashing is CPU-bound; unoptimized it takes seconds per hash in debug builds, which
+# would make every sign-up and sign-in test slow. Optimizing only these crates keeps tests fast.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

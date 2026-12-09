@@ -1,5 +1,6 @@
 use axum::http::{Method, StatusCode};
 use retreat_site::config::SiteConfig;
+use retreat_site::html::PageViewer;
 use retreat_site::pages::render_not_found_page;
 
 use crate::support::{router_without_database, send};
@@ -47,7 +48,11 @@ async fn unknown_path_is_a_404_page() {
 
 #[test]
 fn not_found_page_escapes_the_path() {
-    let html = render_not_found_page(&SiteConfig::compiled().unwrap(), "/<script>");
+    let html = render_not_found_page(
+        &SiteConfig::compiled().unwrap(),
+        &PageViewer::signed_out("t"),
+        "/<script>",
+    );
     assert!(!html.contains("<script>") && html.contains("&lt;script&gt;"));
 }
 

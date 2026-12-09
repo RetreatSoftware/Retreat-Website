@@ -32,10 +32,7 @@ async fn migrations_apply_once_and_health_is_ok() {
         known_migration_count() as i64
     );
 
-    let site = router(AppState {
-        config: SiteConfig::compiled().unwrap(),
-        pool: pool.clone(),
-    });
+    let site = router(AppState::new(SiteConfig::compiled().unwrap(), pool.clone()));
     let (status, body) = send(&site, Method::GET, "/health", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let report: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -61,10 +58,7 @@ async fn health_is_an_error_before_migrations_run() {
         .unwrap()
         .expect("throwaway PostgreSQL");
     let pool = connect(&postgres.database_url()).await.expect("connect");
-    let site = router(AppState {
-        config: SiteConfig::compiled().unwrap(),
-        pool: pool.clone(),
-    });
+    let site = router(AppState::new(SiteConfig::compiled().unwrap(), pool.clone()));
     let (status, _) = send(&site, Method::GET, "/health", None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     pool.close().await;

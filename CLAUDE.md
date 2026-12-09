@@ -10,7 +10,9 @@ verification and infrastructure rules apply only once this repository has code t
 ## Status
 
 Build step 1 (skeleton) is done (2026-12-09): workspace, config, design tokens, PostgreSQL with migrations, health
-check, home page, command registry, script runner with PNG snapshots, check runner, CI. Do not implement beyond what is
+check, home page, command registry, script runner with PNG snapshots, check runner, CI. Build step 2 (accounts and
+sessions) is done (2026-12-09): sign up, sign in, sign out with email and password, sessions, CSRF, rate limits,
+sign-up and sign-in pages, signed-in header; `CURRENT_BUILD_STEP` is 2. Next is step 3. Do not implement beyond what is
 explicitly requested; each later build step is its own session. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
@@ -63,6 +65,52 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 - **Check runner:** the engine's `scripts/checks/run_checks.mjs`, pinned to an engine commit in
   `scripts/verify/engine_runner.mjs` and fetched (sparse, shallow) into `target/engine-runner/`, because the website
   has no Cargo dependency on the engine and the queue's clone has no sibling folders. No timing gates.
+
+## Decisions (agent, build step 2, 2026-12-09)
+
+- **Schema:** `account` (`id`, `display_name`, `email`, `created_at`; email stored trimmed and lowercased, unique),
+  `account_password` (Argon2id hash with its own parameters), `account_session` (SHA-256 of the session token only).
+  Migration `20261209000002_accounts_and_sessions.sql`. Sign-up inserts `ON CONFLICT (email) DO NOTHING`, so a
+  repeated or concurrent sign-up gives `email_taken` and never a second account (tested with two at once).
+- **Password hash:** Argon2id v0x13, 19 MiB memory, 2 iterations, 1 lane, 16-byte random salt, 32-byte output (OWASP
+  minimum), `password_hashing.rs`. Parameters stored per hash, so raising them later only affects new hashes.
+  Sign-in with an unknown email still verifies a dummy hash (same time as a wrong password) and both answer
+  `wrong_credentials`. `argon2` and `blake2` build with `opt-level = 3` in dev (workspace `Cargo.toml`) so tests stay
+  fast.
+- **Input rules** (`account_rules.rs`): email needs one `@` and a dotted domain, at most 254 characters; display name
+  3-32 letters, digits, spaces, `_`, `-`, not unique; password 10-128 characters, no composition rules (NIST
+  800-63B). Command arguments split on whitespace, so `site.account.signup` display names have no spaces (the form
+  allows them).
+- **Sessions** (`session_tokens.rs`): 32 random bytes as 64 hex characters in the cookie `retreat_session`
+  (`HttpOnly; SameSite=Lax; Path=/`), 30 days absolute from sign-in (not sliding); sign-out deletes the row and
+  clears the cookie and is idempotent. Sign-in replaces the browser's previous session and deletes the account's
+  expired ones. The database clock (`now()`) is the one clock for expiry. **`Secure` is not set yet** (plain HTTP on
+  localhost); add it, and the `__Host-` cookie prefix, with the first HTTPS host.
+- **CSRF** (`csrf.rs`): double-submit. Middleware `ensure_csrf_cookie` on every route gives each browser a random
+  token in `retreat_csrf` (`HttpOnly; SameSite=Strict`). Forms send it as the hidden field `csrf_token`; the command
+  API sends it as the header `x-retreat-csrf` for commands whose `CommandAction::changes_state()` is true
+  (sign-up, sign-in, sign-out; every later state-changing command must return true there). Agents read the token
+  from `GET /api/v1/session` (`{"csrf_token", "account"}`). Refusals: `csrf_missing`, `csrf_mismatch` (403).
+- **Rate limits** (`rate_limit.rs`, fixed window per key, in process memory because there is one service process;
+  move them to the database if there are ever several): sign-up 10 per IP per hour and 5 per email per hour; sign-in
+  30 attempts per IP per 15 min and 5 failed attempts per account per 15 min (`too_many_attempts`, 429, says how
+  many seconds to wait). The IP is the TCP peer (`ConnectInfo`); behind a proxy it must come from the proxy header,
+  decide that with the host.
+- **Refusal codes and HTTP statuses** live in `account_rules.rs` and `app::status_of_error` (one table for forms and
+  the command API): `invalid_email`, `invalid_display_name`, `invalid_password` 400; `wrong_credentials`,
+  `not_signed_in` 401; `csrf_*` 403; `email_taken` 409; `too_many_attempts` 429; `database_error` 503.
+- **Commands (step 2):** `site.signup_page.open` (`/signup`), `site.login_page.open` (`/login`),
+  `site.account.signup <email> <display_name> <password>`, `site.account.login <email> <password>`,
+  `site.account.logout` (all three then open `/`), `site.account.whoami`. Each form's `action` comes from the
+  command (`commands::form_path_of`); the same path serves `GET` (page) and `POST` (form). Forms and commands call
+  the same `accounts.rs` functions.
+- **Scripts act like one browser:** the runner keeps cookies, sends the CSRF header with every command and starts
+  with `GET /api/v1/session`. A `snapshot` renders the exact HTML the script's session received (written to a temp
+  file with a `<base href>` to the live server, then captured), because a `--screenshot` browser cannot carry the
+  script's session cookie. `scripts/verify/accounts.cmds` covers sign up, sign out, sign in, a wrong password and a
+  duplicate email.
+- **New dependencies:** `argon2` 0.6 (hashing), `getrandom` 0.3 (salts and tokens), `sha2` 0.11 (session token
+  hash; same `digest` version sqlx already uses). None locks the project in.
 
 ## Decisions (approved by the user, 2026-12-09)
 

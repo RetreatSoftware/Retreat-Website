@@ -94,3 +94,33 @@ async fn unknown_command_is_a_bad_request() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], ERROR_UNKNOWN_COMMAND);
 }
+
+#[test]
+fn account_commands_are_real_and_state_changing_ones_need_csrf() {
+    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command};
+    assert_eq!(CURRENT_BUILD_STEP, 2);
+    for (id, changes_state) in [
+        ("site.account.signup", true),
+        ("site.account.login", true),
+        ("site.account.logout", true),
+        ("site.account.whoami", false),
+        ("site.signup_page.open", false),
+        ("site.login_page.open", false),
+    ] {
+        let command = find_command(id).unwrap_or_else(|| panic!("{id} is registered"));
+        assert!(
+            !matches!(command.action, CommandAction::NotImplemented { .. }),
+            "{id} is implemented in step 2"
+        );
+        assert_eq!(command.action.changes_state(), changes_state, "{id}");
+    }
+    for command in SITE_COMMANDS {
+        if let CommandAction::NotImplemented { build_step } = command.action {
+            assert!(
+                build_step > CURRENT_BUILD_STEP,
+                "{} is a stub of a done step",
+                command.id
+            );
+        }
+    }
+}

@@ -10,8 +10,16 @@
 //! - `expect_error <code>`       the previous command failed with this error code (`commands::ERROR_*`).
 //!   A failed command not followed by `expect_error` fails the script.
 //! - `snapshot <name>`           writes a PNG of the current page to `<snapshot dir>/<name>.png`
-//!   (`browser_snapshot`); needs a live server, so only `run_script_live` supports it.
+//!   (`browser_snapshot`); needs a live server (`retreat_site run-script`).
+//!
+//! The script acts like one browser: it keeps the cookies the site sets (session and CSRF), sends them on
+//! every request, and sends the CSRF token as the `x-retreat-csrf` header with every command, so a
+//! signed-in script sees the signed-in pages. It starts with `GET /api/v1/session` to get its CSRF cookie.
+//! A snapshot renders exactly the HTML this script's session received: the HTML is written to a temporary
+//! file with a `<base href>` pointing at the live server (so stylesheets load from it) and that file is
+//! captured. A headless `--screenshot` browser cannot carry the script's session cookie itself.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use axum::Router;
@@ -22,6 +30,7 @@ use tower::ServiceExt;
 
 use crate::app::{CommandOutcome, CommandRequest};
 use crate::browser_snapshot::{capture_page_png, find_browser};
+use crate::session_tokens::{CSRF_COOKIE, CSRF_HEADER};
 
 /// One parsed script line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +132,8 @@ pub async fn run_script(
     let mut current: Option<CurrentPage> = None;
     let mut pending_error: Option<PendingError> = None;
     let mut written = Vec::new();
+    let mut browser = ScriptBrowser::default();
+    send(router, &mut browser, Method::GET, "/api/v1/session", None).await?;
     for NumberedLine { number, line } in lines {
         let number = *number;
         if let Some(error) = &pending_error
@@ -136,8 +147,14 @@ pub async fn run_script(
         match line {
             ScriptLine::Command(command_line) => {
                 println!("line {number}: {command_line}");
-                let (status, body) =
-                    send(router, Method::POST, "/api/v1/commands", Some(command_line)).await?;
+                let (status, body) = send(
+                    router,
+                    &mut browser,
+                    Method::POST,
+                    "/api/v1/commands",
+                    Some(command_line),
+                )
+                .await?;
                 if status != StatusCode::OK {
                     let error: serde_json::Value = serde_json::from_str(&body)
                         .map_err(|_| format!("line {number}: command answered {status} with a body that is not JSON: {body}"))?;
@@ -153,11 +170,17 @@ pub async fn run_script(
                 })?;
                 current = Some(match outcome {
                     CommandOutcome::Page { path } => {
-                        let (status, body) = send(router, Method::GET, &path, None).await?;
+                        let (status, body) =
+                            send(router, &mut browser, Method::GET, &path, None).await?;
                         CurrentPage { path, status, body }
                     }
                     CommandOutcome::Health { .. } => CurrentPage {
                         path: "/health".to_string(),
+                        status,
+                        body,
+                    },
+                    CommandOutcome::Account { .. } => CurrentPage {
+                        path: "/api/v1/session".to_string(),
                         status,
                         body,
                     },
@@ -206,21 +229,40 @@ pub async fn run_script(
                     ));
                 };
                 let output = target.folder.join(format!("{name}.png"));
-                let browser = find_browser()?;
-                let url = format!("{}{}", target.base_url, page.path);
+                let html = page_html_for_snapshot(&page.body, &target.base_url).ok_or_else(|| {
+                    format!(
+                        "line {number}: `snapshot` needs an HTML page, but {} is not one; open a page first",
+                        page.path
+                    )
+                })?;
+                let html_file = std::env::temp_dir().join(format!(
+                    "retreat-site-snapshot-{}-{name}.html",
+                    std::process::id()
+                ));
+                std::fs::write(&html_file, html).map_err(|error| {
+                    format!(
+                        "line {number}: cannot write {}: {error}",
+                        html_file.display()
+                    )
+                })?;
+                let browser_path = find_browser()?;
+                let url = file_url(&html_file);
                 println!(
-                    "line {number}: snapshot {} of {url} with {}",
+                    "line {number}: snapshot {} of {} (as this script's session sees it) with {}",
                     output.display(),
-                    browser.display()
+                    page.path,
+                    browser_path.display()
                 );
                 // The capture blocks on the browser; the server must keep answering meanwhile.
                 let output_for_capture = output.clone();
-                tokio::task::spawn_blocking(move || {
-                    capture_page_png(&browser, &url, &output_for_capture)
+                let captured = tokio::task::spawn_blocking(move || {
+                    capture_page_png(&browser_path, &url, &output_for_capture)
                 })
-                .await
-                .map_err(|error| format!("line {number}: snapshot task failed: {error}"))?
-                .map_err(|error| format!("line {number}: {error}"))?;
+                .await;
+                let _ = std::fs::remove_file(&html_file);
+                captured
+                    .map_err(|error| format!("line {number}: snapshot task failed: {error}"))?
+                    .map_err(|error| format!("line {number}: {error}"))?;
                 written.push(output);
             }
         }
@@ -242,14 +284,75 @@ fn current_page(current: &Option<CurrentPage>, number: usize) -> Result<&Current
     })
 }
 
-/// Sends one request to the router in-process and returns status and body text.
+/// The script's cookies, like one browser's cookie jar.
+#[derive(Debug, Default)]
+struct ScriptBrowser {
+    cookies: BTreeMap<String, String>,
+}
+
+impl ScriptBrowser {
+    fn cookie_header(&self) -> String {
+        self.cookies
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// Applies one `Set-Cookie` header: stores the cookie, or removes it when it is empty or `Max-Age=0`.
+    fn apply_set_cookie(&mut self, set_cookie: &str) {
+        let mut parts = set_cookie.split(';');
+        let Some((name, value)) = parts.next().and_then(|pair| pair.split_once('=')) else {
+            return;
+        };
+        let expired = parts.any(|attribute| attribute.trim().eq_ignore_ascii_case("max-age=0"));
+        if expired || value.trim().is_empty() {
+            self.cookies.remove(name.trim());
+        } else {
+            self.cookies
+                .insert(name.trim().to_string(), value.trim().to_string());
+        }
+    }
+}
+
+/// The page HTML with a `<base href>` to the live server so its stylesheets and links resolve from a
+/// file; `None` when the body is not an HTML page.
+pub fn page_html_for_snapshot(body: &str, base_url: &str) -> Option<String> {
+    let head_end = body.find("<head>")? + "<head>".len();
+    Some(format!(
+        "{}\n<base href=\"{base_url}/\">{}",
+        &body[..head_end],
+        &body[head_end..]
+    ))
+}
+
+/// A `file:` URL for an absolute path (Windows `C:\\...` and Unix `/...`).
+fn file_url(path: &Path) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = absolute.display().to_string().replace('\\', "/");
+    if text.starts_with('/') {
+        format!("file://{text}")
+    } else {
+        format!("file:///{text}")
+    }
+}
+
+/// Sends one request to the router in-process with the script's cookies (and its CSRF token on POSTs),
+/// keeps the cookies the answer sets, and returns status and body text.
 async fn send(
     router: &Router,
+    browser: &mut ScriptBrowser,
     method: Method,
     path: &str,
     command_line: Option<&str>,
 ) -> Result<(StatusCode, String), String> {
     let mut request = Request::builder().method(method).uri(path);
+    if !browser.cookies.is_empty() {
+        request = request.header("cookie", browser.cookie_header());
+    }
+    if let Some(csrf) = browser.cookies.get(CSRF_COOKIE) {
+        request = request.header(CSRF_HEADER, csrf.as_str());
+    }
     let body = match command_line {
         Some(line) => {
             request = request.header("content-type", "application/json");
@@ -270,6 +373,11 @@ async fn send(
         .await
         .map_err(|error| format!("request to {path} failed: {error}"))?;
     let status = response.status();
+    for set_cookie in response.headers().get_all("set-cookie") {
+        if let Ok(text) = set_cookie.to_str() {
+            browser.apply_set_cookie(text);
+        }
+    }
     let bytes = response
         .into_body()
         .collect()

@@ -27,14 +27,18 @@
   --size-content-max-width: 1200px;
   --size-border: 1px;
   --size-radius: 4px;
+  --size-focus-outline: 2px;
+  --size-form-max-width: 440px;
 
   /* Typography: one system sans-serif stack, no font download */
   --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-family-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --font-size-body: 16px;
   --font-size-small: 14px;
   --font-size-title: 32px;
   --font-size-logo: 22px;
   --font-weight-bold: 700;
+  --font-weight-medium: 600;
   --letter-spacing-logo: 3px;
   --line-height-body: 1.5;
 

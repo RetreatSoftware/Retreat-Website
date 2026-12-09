@@ -1,0 +1,42 @@
+# Accounts and sessions (build step 2): sign up, sign out, sign in, a wrong password and a duplicate email,
+# all through the real commands with CSRF and session cookies (the script acts like one browser).
+# PNGs: target/snapshots/accounts_signup.png, accounts_login.png, accounts_signed_in.png,
+# accounts_signed_out_header.png. Run: target/debug/retreat_site run-script scripts/verify/accounts.cmds
+site.signup_page.open
+expect_status 200
+expect_text Create your account
+expect_text name="csrf_token"
+expect_text data-command="site.login_page.open"
+snapshot accounts_signup
+site.login_page.open
+expect_status 200
+expect_text data-command="site.account.login"
+snapshot accounts_login
+# Not signed in yet.
+site.account.whoami
+expect_error not_signed_in
+# Sign up: signed in, the header shows the display name and a sign-out button.
+site.account.signup ada@example.com Ada_Lovelace long-password-1
+expect_status 200
+expect_text data-account-display-name>Ada_Lovelace<
+expect_text data-command="site.account.logout"
+snapshot accounts_signed_in
+site.account.whoami
+expect_text "email":"ada@example.com"
+# Sign out: the header offers sign in and sign up again.
+site.account.logout
+expect_status 200
+expect_text data-command="site.signup_page.open"
+snapshot accounts_signed_out_header
+site.account.whoami
+expect_error not_signed_in
+# A wrong password, then the right one.
+site.account.login ada@example.com not-the-password
+expect_error wrong_credentials
+site.account.login ADA@example.com long-password-1
+expect_text data-account-display-name>Ada_Lovelace<
+# A duplicate email (any case) is refused; no second account.
+site.account.signup Ada@Example.com Impostor other-password-2
+expect_error email_taken
+site.account.whoami
+expect_text "display_name":"Ada_Lovelace"

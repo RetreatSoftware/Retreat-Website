@@ -1,9 +1,14 @@
+use retreat_site::accounts::AccountSummary;
 use retreat_site::config::SiteConfig;
 use retreat_site::design_tokens::{
     SITE_CSS, TOKENS_CSS, contrast_ratio, low_contrast_pairs, parse_hex_color,
     raw_values_in_stylesheet, token_value,
 };
-use retreat_site::pages::{render_home_page, render_not_found_page};
+use retreat_site::html::PageViewer;
+use retreat_site::pages::{
+    LogInFormState, SignUpFormState, render_home_page, render_login_page, render_not_found_page,
+    render_signup_page,
+};
 
 #[test]
 fn tokens_hold_the_identity_colors_and_the_logo_wordmark() {
@@ -55,9 +60,20 @@ fn raw_value_check_catches_colors_and_sizes() {
 #[test]
 fn pages_have_no_inline_styles_and_one_logo_slot() {
     let config = SiteConfig::compiled().unwrap();
+    let signed_out = PageViewer::signed_out("token");
+    let signed_in = PageViewer {
+        csrf_token: "token".to_string(),
+        account: Some(AccountSummary {
+            display_name: "Ada".to_string(),
+            email: "ada@example.com".to_string(),
+        }),
+    };
     for page in [
-        render_home_page(&config),
-        render_not_found_page(&config, "/x"),
+        render_home_page(&config, &signed_out),
+        render_home_page(&config, &signed_in),
+        render_not_found_page(&config, &signed_out, "/x"),
+        render_signup_page(&config, &signed_out, &SignUpFormState::default()),
+        render_login_page(&config, &signed_out, &LogInFormState::default()),
     ] {
         assert!(
             !page.contains("style="),

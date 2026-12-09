@@ -77,12 +77,16 @@ async fn serve() -> Result<(), String> {
         "retreat_site: serving {} on http://{bind}",
         config.platform_name
     );
-    axum::serve(listener, router(AppState { config, pool }))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .map_err(|error| format!("server stopped: {error}"))
+    axum::serve(
+        listener,
+        router(AppState::new(config, pool))
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+    .map_err(|error| format!("server stopped: {error}"))
 }
 
 async fn run_script_command(script: &Path, folder: Option<PathBuf>) -> Result<(), String> {
@@ -95,17 +99,21 @@ async fn run_script_command(script: &Path, folder: Option<PathBuf>) -> Result<()
         .map_err(|error| format!("throwaway PostgreSQL task failed: {error}"))??;
     let pool = connect(&postgres.database_url()).await?;
     run_migrations(&pool).await?;
-    let site = router(AppState {
-        config,
-        pool: pool.clone(),
-    });
+    let site = router(AppState::new(config, pool.clone()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|error| format!("cannot open a local port for the script's server: {error}"))?;
     let address = listener
         .local_addr()
         .map_err(|error| format!("cannot read the server address: {error}"))?;
-    let server = tokio::spawn(axum::serve(listener, site.clone()).into_future());
+    let server = tokio::spawn(
+        axum::serve(
+            listener,
+            site.clone()
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .into_future(),
+    );
     let target = SnapshotTarget {
         base_url: format!("http://{address}"),
         folder,
