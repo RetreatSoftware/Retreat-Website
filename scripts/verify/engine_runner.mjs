@@ -2,7 +2,7 @@
 //
 // The website does not depend on the engine through Cargo, so it pins the engine commit here instead
 // (as Dungeon-Crawler pins it through Cargo.lock). The first run fetches only `scripts/checks/` of that
-// commit into `target/engine-runner/<commit>/` (a shallow sparse git fetch from the public repository);
+// commit into `target/engine-runner/<first 12 of commit>/` (a shallow sparse git fetch from the public repository);
 // later runs reuse it. This works in the check queue's own clone too, which has no sibling folders.
 // To take a newer runner: set ENGINE_RUNNER_COMMIT to a pushed engine commit that has it.
 // To try an unpushed runner: set RETREAT_ENGINE_SCRIPTS to an engine checkout's `scripts` folder.
@@ -24,13 +24,15 @@ export function engineScripts() {
     console.log(`website checks: using the engine runner in ${override} (RETREAT_ENGINE_SCRIPTS), not the pinned one`);
     return override;
   }
-  const checkout = join(WEBSITE_ROOT, "target", "engine-runner", ENGINE_RUNNER_COMMIT);
+  // A short folder name: the check queue's clone already sits in a long path, and git's object paths
+  // under it once passed Windows' 260-character limit ("Filename too long", 2026-12-09).
+  const checkout = join(WEBSITE_ROOT, "target", "engine-runner", ENGINE_RUNNER_COMMIT.slice(0, 12));
   const scripts = join(checkout, "scripts");
   if (existsSync(join(scripts, "checks", "run_checks.mjs"))) return scripts;
   console.log(`website checks: fetching scripts/checks of engine ${ENGINE_RUNNER_COMMIT.slice(0, 7)} into ${checkout}`);
   rmSync(checkout, { recursive: true, force: true });
   mkdirSync(checkout, { recursive: true });
-  const git = (...args) => execFileSync("git", args, { cwd: checkout, stdio: ["ignore", "ignore", "inherit"] });
+  const git = (...args) => execFileSync("git", ["-c", "core.longpaths=true", ...args], { cwd: checkout, stdio: ["ignore", "ignore", "inherit"] });
   try {
     git("init", "-q");
     git("remote", "add", "origin", ENGINE_REPOSITORY);
