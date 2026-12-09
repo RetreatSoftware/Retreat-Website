@@ -30,9 +30,14 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   password only (OAuth later); only the owner registers games by hand (no developer portal until Forge publishing
   exists); game builds are static files on the website's host, game servers run separately.
 
+- **Names (2026-12-09):** platform "Retreat", currency "RET", each kept in one config value.
+- **Visual identity (user, 2026-12-09):** minimalist, simple, modern, like Steam; dark purple backgrounds with white
+  text; placeholder text logo. Details and starting color values: `../WEBSITE_SPEC.md` section 4a. All colors, spacing
+  and the logo live in one design-token file; pages never use raw values.
+
 ## Still open (the user must decide before they are needed)
 
-- Visual identity of the website (logo, colors, typography); neutral styling is used until then. Names are decided: platform "Retreat", currency "RET" (2026-12-09), each kept in one config value.
+- Final logo (a placeholder text wordmark "RETREAT" is used until then).
 - Currency model for step 7 (see above).
 - Moderation and highlighting policy, tradability rules beyond the game's own flag, monetization and developer
   revenue share.
