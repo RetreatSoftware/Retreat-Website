@@ -1,0 +1,17 @@
+# The Retreat website: one Cargo workspace. Run cargo from this folder.
+# Build-size rules (root ../CLAUDE.md): minimal debug info, one integration-test binary per crate.
+
+[workspace]
+resolver = "2"
+members = ["crates/retreat_site"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

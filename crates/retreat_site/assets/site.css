@@ -1,0 +1,91 @@
+/*
+ * Layout and component styles of the Retreat website. Every value is a token from tokens.css
+ * (var(--...)); raw colors and sizes are refused by `tests/site/design_tokens.rs`.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+a {
+  color: var(--color-text);
+}
+
+.site-header {
+  height: var(--size-header-height);
+  background: var(--color-surface);
+  border-bottom: var(--size-border) solid var(--color-border);
+}
+
+.site-header__inner {
+  max-width: var(--size-content-max-width);
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* The one logo slot. The wordmark text comes from the --logo-wordmark token. */
+.site-logo {
+  text-decoration: none;
+  color: var(--color-text);
+  font-size: var(--font-size-logo);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-logo);
+}
+
+.site-logo::before {
+  content: var(--logo-wordmark);
+}
+
+.site-main {
+  max-width: var(--size-content-max-width);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4);
+}
+
+.page-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-title);
+}
+
+.page-lead {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-secondary);
+}
+
+.panel {
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  padding: var(--space-4);
+}
+
+.panel__label {
+  display: inline-block;
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-accent);
+  color: var(--color-text);
+  border-radius: var(--size-radius);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+}
+
+.panel__text {
+  margin: 0;
+  color: var(--color-text-secondary);
+}

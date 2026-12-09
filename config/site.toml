@@ -1,0 +1,9 @@
+# The one place for site-wide names (WEBSITE_SPEC.md section 3 and decision D3).
+# Code reads these through `retreat_site::config::SiteConfig`; no page, test or script repeats the text.
+# It is compiled into the binary (include_str!), so a change here needs a rebuild.
+
+# The platform's name, shown in page titles and text.
+platform_name = "Retreat"
+
+# The currency's name, shown next to every amount (no amounts exist before build step 4).
+currency_name = "RET"

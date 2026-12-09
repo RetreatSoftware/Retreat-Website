@@ -1,0 +1,44 @@
+/*
+ * The design tokens of the Retreat website: THE one place for every color, spacing, size, font and the
+ * logo (WEBSITE_SPEC.md section 4a). Pages and site.css use only var(--...) from here, never raw values;
+ * a test (`tests/site/design_tokens.rs`) fails if site.css or a page holds a raw color or size.
+ * Identity: minimalist, dark purple backgrounds, white text. Text on every surface must meet WCAG AA
+ * (contrast >= 4.5), also checked by that test.
+ */
+:root {
+  /* Colors */
+  --color-background: #14101f;
+  --color-surface: #1f1830;
+  --color-raised: #2a2140;
+  --color-accent: #7c4dff;
+  --color-text: #ffffff;
+  --color-text-secondary: #b9b0d0;
+  --color-border: #2a2140;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 40px;
+
+  /* Sizes */
+  --size-header-height: 56px;
+  --size-content-max-width: 1200px;
+  --size-border: 1px;
+  --size-radius: 4px;
+
+  /* Typography: one system sans-serif stack, no font download */
+  --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-size-body: 16px;
+  --font-size-small: 14px;
+  --font-size-title: 32px;
+  --font-size-logo: 22px;
+  --font-weight-bold: 700;
+  --letter-spacing-logo: 3px;
+  --line-height-body: 1.5;
+
+  /* Logo slot: the placeholder text wordmark. The header's one logo element shows it; replacing the
+     logo later is an edit here only. */
+  --logo-wordmark: "RETREAT";
+}

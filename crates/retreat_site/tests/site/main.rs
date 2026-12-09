@@ -1,0 +1,10 @@
+//! The one integration-test binary of `retreat_site` (root CLAUDE.md build-size rules: never a `.rs`
+//! directly under `tests/`). Each file is one area; tests that need PostgreSQL start a throwaway cluster.
+
+mod commands;
+mod config;
+mod database;
+mod design_tokens;
+mod pages;
+mod script_runner;
+mod support;

@@ -1,0 +1,29 @@
+# Fast checks of the website on every push (root CLAUDE.md: CI is a fast guard, local checks are the proof):
+# formatting, lints and tests. The page snapshot scripts are local gates (scripts/verify/all.mjs).
+# The tests start throwaway PostgreSQL clusters from the runner image's preinstalled server binaries
+# (/usr/lib/postgresql/<version>/bin, found by retreat_site::throwaway_postgres).
+name: ci
+
+on:
+  push:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned to the toolchain this PC builds with (`rustc --version`); change it together with it.
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
