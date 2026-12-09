@@ -11,6 +11,13 @@
 //!   A failed command not followed by `expect_error` fails the script.
 //! - `snapshot <name>`           writes a PNG of the current page to `<snapshot dir>/<name>.png`
 //!   (`browser_snapshot`); needs a live server (`retreat_site run-script`).
+//! - `remember <name> <field>`   keeps a top-level field of the previous command's JSON answer (e.g.
+//!   `remember key created.server_key`, dotted for nested fields); later lines use it as `${name}`. This
+//!   is how a script uses values the site makes at random (server keys, play tokens) and stays
+//!   deterministic in what it checks.
+//!
+//! Owner commands (`site.owner.*`, `CommandAction::is_owner_only`) run directly against the script's
+//! database (`owner_commands`), like the `retreat_site owner` CLI; every other command goes through HTTP.
 //!
 //! The script acts like one browser: it keeps the cookies the site sets (session and CSRF), sends them on
 //! every request, and sends the CSRF token as the `x-retreat-csrf` header with every command, so a
@@ -28,8 +35,10 @@ use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use crate::app::{CommandOutcome, CommandRequest};
+use crate::app::{AppState, CommandOutcome, CommandRequest, router};
 use crate::browser_snapshot::{capture_page_png, find_browser};
+use crate::commands::parse_command_line;
+use crate::owner_commands::execute_owner_command;
 use crate::session_tokens::{CSRF_COOKIE, CSRF_HEADER};
 
 /// One parsed script line.
@@ -40,6 +49,11 @@ pub enum ScriptLine {
     ExpectText(String),
     ExpectError(String),
     Snapshot(String),
+    /// `remember <name> <field>`.
+    Remember {
+        name: String,
+        field: String,
+    },
 }
 
 /// A script line with its 1-based line number, for error messages.
@@ -92,6 +106,23 @@ pub fn parse_script(text: &str) -> Result<Vec<NumberedLine>, String> {
                 }
                 ScriptLine::Snapshot(name)
             }
+            "remember" => {
+                let value = needs_value("a name and a field")?;
+                let Some((name, field)) = value.split_once(char::is_whitespace) else {
+                    return Err(format!(
+                        "line {number}: `remember` needs a name and a field, e.g. `remember key created.server_key`"
+                    ));
+                };
+                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    return Err(format!(
+                        "line {number}: remember name `{name}` may use only letters, digits and _"
+                    ));
+                }
+                ScriptLine::Remember {
+                    name: name.to_string(),
+                    field: field.trim().to_string(),
+                }
+            }
             _ => ScriptLine::Command(trimmed.to_string()),
         };
         lines.push(NumberedLine { number, line });
@@ -123,16 +154,55 @@ struct PendingError {
     message: String,
 }
 
-/// Runs a parsed script against `router`. Returns the PNG paths written, or the first failure.
+/// Replaces every `${name}` in `line` with a remembered value. Pure. An unknown name is an error.
+pub fn substitute_remembered(
+    line: &str,
+    remembered: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    let mut result = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find("${") {
+        result.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after
+            .find('}')
+            .ok_or_else(|| format!("`${{` without a closing `}}` in `{line}`"))?;
+        let name = &after[..end];
+        let value = remembered.get(name).ok_or_else(|| {
+            format!("`${{{name}}}` was not remembered; add `remember {name} <field>` after the command that answers it")
+        })?;
+        result.push_str(value);
+        rest = &after[end + 1..];
+    }
+    result.push_str(rest);
+    Ok(result)
+}
+
+/// The text of a (dotted) field of a JSON answer: a string as is, any other value as JSON.
+pub fn json_field(answer: &serde_json::Value, field: &str) -> Option<String> {
+    let mut value = answer;
+    for part in field.split('.') {
+        value = value.get(part)?;
+    }
+    Some(match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    })
+}
+
+/// Runs a parsed script against the site of `state`. Returns the PNG paths written, or the first failure.
 pub async fn run_script(
-    router: &Router,
+    state: &AppState,
     lines: &[NumberedLine],
     snapshots: Option<&SnapshotTarget>,
 ) -> Result<Vec<PathBuf>, String> {
+    let router = &router(state.clone());
     let mut current: Option<CurrentPage> = None;
     let mut pending_error: Option<PendingError> = None;
     let mut written = Vec::new();
     let mut browser = ScriptBrowser::default();
+    let mut remembered: BTreeMap<String, String> = BTreeMap::new();
+    let mut last_answer: Option<serde_json::Value> = None;
     send(router, &mut browser, Method::GET, "/api/v1/session", None).await?;
     for NumberedLine { number, line } in lines {
         let number = *number;
@@ -145,16 +215,38 @@ pub async fn run_script(
             ));
         }
         match line {
-            ScriptLine::Command(command_line) => {
-                println!("line {number}: {command_line}");
-                let (status, body) = send(
-                    router,
-                    &mut browser,
-                    Method::POST,
-                    "/api/v1/commands",
-                    Some(command_line),
-                )
-                .await?;
+            ScriptLine::Command(written_line) => {
+                let command_line = &substitute_remembered(written_line, &remembered)
+                    .map_err(|error| format!("line {number}: {error}"))?;
+                // Print the line as written: substituted values may be secrets (keys, tokens).
+                println!("line {number}: {written_line}");
+                let owner_only = parse_command_line(command_line)
+                    .map(|call| call.command.action.is_owner_only())
+                    .unwrap_or(false);
+                let (status, body) = if owner_only {
+                    match execute_owner_command(state, command_line).await {
+                        Ok(outcome) => (
+                            StatusCode::OK,
+                            serde_json::to_string(&outcome).map_err(|error| {
+                                format!("line {number}: cannot encode the answer: {error}")
+                            })?,
+                        ),
+                        Err(error) => (
+                            crate::app::status_of_error(error.code),
+                            serde_json::json!({ "error": error }).to_string(),
+                        ),
+                    }
+                } else {
+                    send(
+                        router,
+                        &mut browser,
+                        Method::POST,
+                        "/api/v1/commands",
+                        Some(command_line),
+                    )
+                    .await?
+                };
+                last_answer = serde_json::from_str(&body).ok();
                 if status != StatusCode::OK {
                     let error: serde_json::Value = serde_json::from_str(&body)
                         .map_err(|_| format!("line {number}: command answered {status} with a body that is not JSON: {body}"))?;
@@ -179,8 +271,17 @@ pub async fn run_script(
                         status,
                         body,
                     },
-                    CommandOutcome::Account { .. } => CurrentPage {
-                        path: "/api/v1/session".to_string(),
+                    CommandOutcome::PlayPage { path, html, .. } => CurrentPage {
+                        path,
+                        status,
+                        body: html,
+                    },
+                    CommandOutcome::Account { .. }
+                    | CommandOutcome::PlayerVerified { .. }
+                    | CommandOutcome::GamesLoaded { .. }
+                    | CommandOutcome::ServerKeyCreated { .. }
+                    | CommandOutcome::ServerKeysRevoked { .. } => CurrentPage {
+                        path: "/api/v1/commands".to_string(),
                         status,
                         body,
                     },
@@ -202,6 +303,15 @@ pub async fn run_script(
                     "line {number}: got the expected error `{code}`: {}",
                     error.message
                 );
+            }
+            ScriptLine::Remember { name, field } => {
+                let answer = last_answer.as_ref().ok_or_else(|| {
+                    format!("line {number}: `remember` needs a command answer before it; run a command first")
+                })?;
+                let value = json_field(answer, field).ok_or_else(|| {
+                    format!("line {number}: the previous answer has no field `{field}`; the answer was {answer}")
+                })?;
+                remembered.insert(name.clone(), value);
             }
             ScriptLine::ExpectStatus(code) => {
                 let page = current_page(&current, number)?;

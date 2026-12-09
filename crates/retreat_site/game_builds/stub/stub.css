@@ -1,0 +1,39 @@
+/* The stub game build's styles: the site's design tokens only (it is served next to the site). */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-family: var(--font-family);
+}
+
+.stub {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--space-4);
+}
+
+.stub__label {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-accent);
+  border-radius: var(--size-radius);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+}
+
+.stub__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-title);
+}
+
+.stub__text {
+  margin: 0;
+  max-width: var(--size-form-max-width);
+  color: var(--color-text-secondary);
+}

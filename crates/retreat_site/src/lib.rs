@@ -13,20 +13,36 @@
 //! - Accounts (step 2): `account_rules` (pure validation and error codes), `password_hashing` (Argon2id),
 //!   `session_tokens` (tokens, cookies, session expiry), `csrf` (double-submit check and middleware),
 //!   `rate_limit` (sign-up and sign-in limits), `accounts` (sign up, sign in, sign out against PostgreSQL).
+//! - Games (step 3): pure `game_rules` (checks, refusal codes, games file), `catalog_rules` (search, sort,
+//!   tags), `play_tokens` (signed 5-minute tokens), `player_ids` (per-game ids), `server_keys`,
+//!   `game_builds` (static build files); against PostgreSQL `games` (registration, catalog, game page),
+//!   `game_access` (server keys, issuing and verifying play tokens), `platform_secrets`; pages in
+//!   `game_pages`; the owner's commands in `owner_commands`.
 
 pub mod account_rules;
 pub mod accounts;
 pub mod app;
 pub mod browser_snapshot;
+pub mod catalog_rules;
 pub mod commands;
 pub mod config;
 pub mod csrf;
 pub mod database;
 pub mod design_tokens;
+pub mod game_access;
+pub mod game_builds;
+pub mod game_pages;
+pub mod game_rules;
+pub mod games;
 pub mod html;
+pub mod owner_commands;
 pub mod pages;
 pub mod password_hashing;
+pub mod platform_secrets;
+pub mod play_tokens;
+pub mod player_ids;
 pub mod rate_limit;
 pub mod script_runner;
+pub mod server_keys;
 pub mod session_tokens;
 pub mod throwaway_postgres;

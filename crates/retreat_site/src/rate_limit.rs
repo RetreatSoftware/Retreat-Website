@@ -1,4 +1,5 @@
-//! Rate limits on sign-up and sign-in (WEBSITE_SPEC.md section 9: per account and per IP). Pure: the
+//! Rate limits on sign-up and sign-in (WEBSITE_SPEC.md section 9: per account and per IP) and on game
+//! server calls (per server key). Pure: the
 //! caller passes the time in seconds, so tests drive the clock.
 //!
 //! Each limit is a fixed window per key: at most `max_events` events in `window_secs`; the window starts
@@ -36,6 +37,13 @@ pub const LOGIN_PER_IP: RateLimit = RateLimit {
 pub const LOGIN_FAILURES_PER_ACCOUNT: RateLimit = RateLimit {
     max_events: 5,
     window_secs: 15 * 60,
+};
+
+/// Play-token verifies per game server key (build step 3). Generous: a game server verifies once per
+/// joining player; this only stops a runaway or abusive server.
+pub const VERIFY_PER_KEY: RateLimit = RateLimit {
+    max_events: 600,
+    window_secs: 60,
 };
 
 /// Above this many keys, expired windows are dropped on the next record.
@@ -121,6 +129,33 @@ impl AccountRateLimits {
 }
 
 impl Default for AccountRateLimits {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Every game-server rate limiter of the service (`AppState::game_limits`).
+#[derive(Debug)]
+pub struct GameRateLimits {
+    started: Instant,
+    pub verify_per_key: Mutex<RateLimiter>,
+}
+
+impl GameRateLimits {
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            verify_per_key: Mutex::new(RateLimiter::new(VERIFY_PER_KEY)),
+        }
+    }
+
+    /// Seconds since the service started: the clock of every limiter.
+    pub fn now_secs(&self) -> u64 {
+        self.started.elapsed().as_secs()
+    }
+}
+
+impl Default for GameRateLimits {
     fn default() -> Self {
         Self::new()
     }

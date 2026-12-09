@@ -98,7 +98,6 @@ async fn unknown_command_is_a_bad_request() {
 #[test]
 fn account_commands_are_real_and_state_changing_ones_need_csrf() {
     use retreat_site::commands::{CURRENT_BUILD_STEP, find_command};
-    assert_eq!(CURRENT_BUILD_STEP, 2);
     for (id, changes_state) in [
         ("site.account.signup", true),
         ("site.account.login", true),
@@ -122,5 +121,46 @@ fn account_commands_are_real_and_state_changing_ones_need_csrf() {
                 command.id
             );
         }
+    }
+}
+
+#[test]
+fn game_commands_are_real_from_step_3_and_owner_commands_are_owner_only() {
+    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command};
+    assert_eq!(CURRENT_BUILD_STEP, 3);
+    for (id, changes_state, owner_only) in [
+        ("site.catalog.open", false, false),
+        ("site.catalog.filter", false, false),
+        ("site.game.open", false, false),
+        ("site.game.play", true, false),
+        ("site.game.verify_token", true, false),
+        ("site.owner.games_seed", true, true),
+        ("site.owner.games_load", true, true),
+        ("site.owner.server_key_create", true, true),
+        ("site.owner.server_key_revoke", true, true),
+    ] {
+        let command = find_command(id).unwrap_or_else(|| panic!("{id} is registered"));
+        assert!(
+            !matches!(command.action, CommandAction::NotImplemented { .. }),
+            "{id} is implemented in step 3"
+        );
+        assert_eq!(command.action.changes_state(), changes_state, "{id}");
+        assert_eq!(command.action.is_owner_only(), owner_only, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn owner_commands_are_refused_over_http() {
+    use retreat_site::game_rules::ERROR_OPERATOR_ONLY;
+    let router = router_without_database();
+    for line in [
+        "site.owner.games_seed",
+        "site.owner.games_load x.toml",
+        "site.owner.server_key_create arena",
+        "site.owner.server_key_revoke arena",
+    ] {
+        let (status, body) = run_command(&router, line).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{line}");
+        assert_eq!(body["error"]["code"], ERROR_OPERATOR_ONLY, "{line}");
     }
 }

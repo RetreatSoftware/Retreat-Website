@@ -3,10 +3,11 @@
 # Run: target/debug/retreat_site run-script scripts/verify/home.cmds   (PNG: target/snapshots/home.png)
 site.health.check
 expect_text "status":"ok"
-site.catalog.open
+site.wallet.open
 expect_error not_implemented
 site.home.open
 expect_status 200
 expect_text class="site-logo"
 expect_text Welcome to Retreat
 snapshot home
+expect_text data-command="site.catalog.open"

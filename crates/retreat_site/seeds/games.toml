@@ -1,0 +1,94 @@
+# THE seeded game list for development, tests and scripts (`site.owner.games_seed`; compiled in by
+# games.rs). It is also the example of the games file format the owner uses to register real games with
+# `site.owner.games_load <file>` (decision D6: the owner registers games by hand; no developer portal).
+#
+# Format: one [[game]] per game. slug: lowercase words joined by hyphens (the id in URLs and commands).
+# status: draft | published | hidden (only published games are in the catalog and playable).
+# build_url: a path under /builds/ (static files, decision D7) or an https:// URL, never with a #.
+# owner_email: an existing account (only this seed list may create one, with [seed_owner]).
+# tags: lowercase words joined by hyphens. [[game.media]]: kind screenshot | video, url, alt (what it
+# shows); listed in display order, the first screenshot is the catalog picture.
+#
+# Every seeded game plays the stub build (game_builds/stub/), which only shows that the play token
+# arrived. Build step 8 points the arena at the real arena shooter build.
+
+[seed_owner]
+email = "games-owner@example.com"
+display_name = "Retreat_Games"
+
+[[game]]
+slug = "arena"
+title = "Arena"
+status = "published"
+build_url = "/builds/stub/index.html"
+owner_email = "games-owner@example.com"
+tags = ["shooter", "multiplayer"]
+description = """
+A fast arena shooter for up to eight players. Run, jump and shoot through a compact arena while the server keeps every hit fair.
+
+Stub build: the real arena shooter arrives in a later build step.
+"""
+
+[[game.media]]
+kind = "screenshot"
+url = "/builds/stub/media/arena-1.svg"
+alt = "Two players fighting in the arena"
+
+[[game.media]]
+kind = "screenshot"
+url = "/builds/stub/media/arena-2.svg"
+alt = "The arena seen from above"
+
+[[game]]
+slug = "dungeon-crawler"
+title = "Dungeon Crawler"
+status = "published"
+build_url = "/builds/stub/index.html"
+owner_email = "games-owner@example.com"
+tags = ["rpg", "multiplayer"]
+description = """
+Explore the crystal mines with friends, fight what lives in the dark and bring the loot back to town.
+
+Stub build: the real game is not on the website yet.
+"""
+
+[[game.media]]
+kind = "screenshot"
+url = "/builds/stub/media/dungeon-crawler-1.svg"
+alt = "A party of three in a mine tunnel"
+
+[[game]]
+slug = "block-garden"
+title = "Block Garden"
+status = "published"
+build_url = "/builds/stub/index.html"
+owner_email = "games-owner@example.com"
+tags = ["puzzle", "relaxing"]
+description = """
+Grow a garden one block at a time. A calm puzzle game with no timer.
+
+Stub build: a seeded example game for development.
+"""
+
+[[game.media]]
+kind = "screenshot"
+url = "/builds/stub/media/block-garden-1.svg"
+alt = "A small garden of coloured blocks"
+
+[[game]]
+slug = "forge-demo"
+title = "Forge Demo"
+status = "draft"
+build_url = "/builds/stub/index.html"
+owner_email = "games-owner@example.com"
+tags = ["demo"]
+description = "A draft: not in the catalog, no game page, cannot be played."
+
+[[game]]
+slug = "old-prototype"
+title = "Old Prototype"
+status = "hidden"
+build_url = "/builds/stub/index.html"
+owner_email = "games-owner@example.com"
+tags = ["demo"]
+description = "Hidden: taken down, so it is not in the catalog and cannot be played."

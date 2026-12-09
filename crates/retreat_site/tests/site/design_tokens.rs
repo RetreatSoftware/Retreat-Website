@@ -1,9 +1,14 @@
 use retreat_site::accounts::AccountSummary;
+use retreat_site::catalog_rules::{CatalogEntry, CatalogFilter};
 use retreat_site::config::SiteConfig;
 use retreat_site::design_tokens::{
     SITE_CSS, TOKENS_CSS, contrast_ratio, low_contrast_pairs, parse_hex_color,
     raw_values_in_stylesheet, token_value,
 };
+use retreat_site::game_pages::{
+    CatalogView, render_catalog_page, render_game_page, render_play_page,
+};
+use retreat_site::games::{GameMedia, PublishedGame};
 use retreat_site::html::PageViewer;
 use retreat_site::pages::{
     LogInFormState, SignUpFormState, render_home_page, render_login_page, render_not_found_page,
@@ -51,6 +56,16 @@ fn site_css_uses_only_tokens() {
 }
 
 #[test]
+fn the_stub_game_build_uses_only_tokens() {
+    let stub_css = include_str!("../../game_builds/stub/stub.css");
+    let findings = raw_values_in_stylesheet(stub_css);
+    assert!(
+        findings.is_empty(),
+        "stub.css must use var(--...) tokens: {findings:?}"
+    );
+}
+
+#[test]
 fn raw_value_check_catches_colors_and_sizes() {
     let css = ".a { color: #fff; padding: 12px var(--space-1); margin: 0; width: 100%; font-weight: 700; }";
     let findings = raw_values_in_stylesheet(css);
@@ -74,6 +89,10 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
         render_not_found_page(&config, &signed_out, "/x"),
         render_signup_page(&config, &signed_out, &SignUpFormState::default()),
         render_login_page(&config, &signed_out, &LogInFormState::default()),
+        render_catalog_page(&config, &signed_out, &catalog_view()),
+        render_game_page(&config, &signed_out, &game()),
+        render_game_page(&config, &signed_in, &game()),
+        render_play_page(&config, &signed_in, &game(), "rpt1.1.2.aa.bb"),
     ] {
         assert!(
             !page.contains("style="),
@@ -92,5 +111,46 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
             !page.contains("RETREAT"),
             "the wordmark comes only from the --logo-wordmark token"
         );
+    }
+}
+
+fn game() -> PublishedGame {
+    PublishedGame {
+        id: 1,
+        slug: "arena".into(),
+        title: "Arena".into(),
+        description: "First.
+
+Second."
+            .into(),
+        build_url: "/builds/stub/index.html".into(),
+        tags: vec!["shooter".into()],
+        media: vec![
+            GameMedia {
+                kind: "screenshot".into(),
+                url: "/builds/stub/media/arena-1.svg".into(),
+                alt_text: "A".into(),
+            },
+            GameMedia {
+                kind: "video".into(),
+                url: "/builds/stub/media/a.webm".into(),
+                alt_text: "B".into(),
+            },
+        ],
+    }
+}
+
+fn catalog_view() -> CatalogView {
+    CatalogView {
+        filter: CatalogFilter::default(),
+        shown: vec![CatalogEntry {
+            slug: "arena".into(),
+            title: "Arena".into(),
+            description: "First.".into(),
+            tags: vec!["shooter".into()],
+            thumbnail: Some(("/builds/stub/media/arena-1.svg".into(), "A".into())),
+            created_unix: 1,
+        }],
+        tags: vec!["shooter".into()],
     }
 }

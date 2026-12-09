@@ -5,6 +5,14 @@
 //! - `GET /signup`, `POST /signup` sign-up page and form (`site.signup_page.open`, `site.account.signup`)
 //! - `GET /login`, `POST /login` sign-in page and form (`site.login_page.open`, `site.account.login`)
 //! - `POST /logout` sign-out form of the header (`site.account.logout`)
+//! - `GET /games` catalog (`site.catalog.open`; query `q`, `sort`, `tag`: `site.catalog.filter`)
+//! - `GET /games/{slug}` a published game's page (`site.game.open`)
+//! - `POST /games/{slug}/play` the Play form (CSRF, signed in): issues a play token and answers the Play
+//!   page (`site.game.play`), `Cache-Control: no-store`, `Referrer-Policy: no-referrer`
+//! - `GET /builds/{*path}` static game build files (`game_builds.rs`, decision D7)
+//! - `POST /api/v1/game/verify-token` the game server API: `Authorization: Bearer <server key>`, body
+//!   `{"token", "idempotency_key"?}`; answers `{"result": "allow", "player_id"}` or
+//!   `{"result": "deny", "error": {"code", "message"}}` with the status of `status_of_error`
 //! - `GET /health` JSON health: service, database, migrations
 //! - `GET /assets/tokens.css`, `GET /assets/site.css` the stylesheets (compiled in)
 //! - `GET /api/v1/session` JSON `{"csrf_token", "account"}`: the CSRF token for state-changing calls and
@@ -13,19 +21,22 @@
 //!   answers its outcome as JSON, or `{"error": {"code", "message"}}` with the status of
 //!   `status_of_error`. State-changing commands need the `x-retreat-csrf` header (`csrf.rs`). Agents and
 //!   `.cmds` scripts drive the site through this endpoint; the session lives in the `retreat_session`
-//!   cookie like in a browser.
+//!   cookie like in a browser. Owner commands (`site.owner.*`) are refused here with `operator_only`.
 //! - anything else: a 404 page.
 //!
 //! Every route runs behind `csrf::ensure_csrf_cookie`.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::connect_info::ConnectInfo;
-use axum::extract::{FromRequestParts, State};
-use axum::http::header::{COOKIE, LOCATION, SET_COOKIE};
+use axum::extract::{FromRequestParts, Path, RawQuery, State};
+use axum::http::header::{
+    AUTHORIZATION, CACHE_CONTROL, COOKIE, LOCATION, REFERRER_POLICY, SET_COOKIE,
+};
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
@@ -38,22 +49,38 @@ use crate::account_rules::{
 };
 use crate::accounts::{
     AccountSummary, NewSession, SignUpInput, account_of_session, log_in, log_out, sign_up,
+    signed_in_account,
 };
+use crate::catalog_rules::{all_tags, apply_catalog_filter, parse_catalog_filter};
 use crate::commands::{
-    CommandAction, CommandError, ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED, HOME_COMMAND_ID,
-    LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID, SIGNUP_COMMAND_ID,
-    SIGNUP_PAGE_COMMAND_ID, form_path_of, not_implemented_error, page_path_of, parse_command_line,
+    CATALOG_PATH, CommandAction, CommandError, ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED,
+    GAME_PAGE_ROUTE, GAME_PLAY_ROUTE, HOME_COMMAND_ID, LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID,
+    LOGOUT_COMMAND_ID, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID, VERIFY_TOKEN_PATH, form_path_of,
+    game_page_path, game_play_path, not_implemented_error, page_path_of, parse_command_line,
 };
 use crate::config::SiteConfig;
 use crate::csrf::{CsrfToken, check_csrf, ensure_csrf_cookie};
 use crate::database::{applied_migration_count, known_migration_count};
 use crate::design_tokens::{SITE_CSS, TOKENS_CSS};
+use crate::game_access::{
+    CreatedServerKey, RevokedServerKeys, VerifiedPlayer, issue_play_token, verify_play_token,
+};
+use crate::game_builds::{build_file_path, content_type_of, default_builds_dir};
+use crate::game_pages::{CatalogView, render_catalog_page, render_game_page, render_play_page};
+use crate::game_rules::{
+    ERROR_GAME_NOT_FOUND, ERROR_GAMES_FILE, ERROR_INVALID_CATALOG_FILTER, ERROR_INVALID_GAME,
+    ERROR_INVALID_SLUG, ERROR_OPERATOR_ONLY, ERROR_OWNER_NOT_FOUND, ERROR_SERVER_KEY_MISSING,
+    ERROR_SERVER_KEY_REVOKED, ERROR_SERVER_KEY_UNKNOWN, ERROR_TOKEN_EXPIRED, ERROR_TOKEN_INVALID,
+    ERROR_TOKEN_USED, ERROR_TOKEN_WRONG_GAME,
+};
+use crate::games::{GamesLoaded, PublishedGame, published_catalog_entries, published_game};
 use crate::html::{PageViewer, SITE_CSS_PATH, TOKENS_CSS_PATH};
+use crate::owner_commands::owner_only_error;
 use crate::pages::{
     LogInFormState, SignUpFormState, render_error_page, render_home_page, render_login_page,
     render_not_found_page, render_signup_page,
 };
-use crate::rate_limit::AccountRateLimits;
+use crate::rate_limit::{AccountRateLimits, GameRateLimits};
 use crate::session_tokens::{
     CSRF_HEADER, SESSION_COOKIE, cookie_value, session_clear_cookie, session_set_cookie,
 };
@@ -65,15 +92,21 @@ pub struct AppState {
     pub pool: PgPool,
     /// Sign-up and sign-in rate limits, shared by every request of this process.
     pub limits: Arc<AccountRateLimits>,
+    /// Game server rate limits (token verifies per key).
+    pub game_limits: Arc<GameRateLimits>,
+    /// Where `/builds/` files come from (`game_builds::default_builds_dir`).
+    pub builds_dir: PathBuf,
 }
 
 impl AppState {
-    /// State with fresh rate limits.
+    /// State with fresh rate limits and the default builds folder.
     pub fn new(config: SiteConfig, pool: PgPool) -> Self {
         Self {
             config,
             pool,
             limits: Arc::new(AccountRateLimits::new()),
+            game_limits: Arc::new(GameRateLimits::new()),
+            builds_dir: default_builds_dir(),
         }
     }
 }
@@ -91,6 +124,11 @@ pub fn router(state: AppState) -> Router {
             get(login_page).post(login_form),
         )
         .route(form_path_of(LOGOUT_COMMAND_ID), post(logout_form))
+        .route(CATALOG_PATH, get(catalog_page))
+        .route(GAME_PAGE_ROUTE, get(game_page))
+        .route(GAME_PLAY_ROUTE, post(play_form))
+        .route("/builds/{*path}", get(build_file))
+        .route(VERIFY_TOKEN_PATH, post(verify_token_api))
         .route("/health", get(health))
         .route(TOKENS_CSS_PATH, get(tokens_css))
         .route(SITE_CSS_PATH, get(site_css))
@@ -170,9 +208,21 @@ pub fn status_of_error(code: &str) -> StatusCode {
         ERROR_NOT_IMPLEMENTED => StatusCode::NOT_IMPLEMENTED,
         ERROR_HEALTH_FAILED | ERROR_DATABASE => StatusCode::SERVICE_UNAVAILABLE,
         ERROR_CSRF_MISSING | ERROR_CSRF_MISMATCH => StatusCode::FORBIDDEN,
-        ERROR_WRONG_CREDENTIALS | ERROR_NOT_SIGNED_IN => StatusCode::UNAUTHORIZED,
-        ERROR_EMAIL_TAKEN => StatusCode::CONFLICT,
+        ERROR_WRONG_CREDENTIALS
+        | ERROR_NOT_SIGNED_IN
+        | ERROR_SERVER_KEY_MISSING
+        | ERROR_SERVER_KEY_UNKNOWN
+        | ERROR_SERVER_KEY_REVOKED => StatusCode::UNAUTHORIZED,
+        ERROR_OPERATOR_ONLY | ERROR_TOKEN_WRONG_GAME => StatusCode::FORBIDDEN,
+        ERROR_GAME_NOT_FOUND | ERROR_OWNER_NOT_FOUND => StatusCode::NOT_FOUND,
+        ERROR_EMAIL_TAKEN | ERROR_TOKEN_USED => StatusCode::CONFLICT,
+        ERROR_TOKEN_EXPIRED => StatusCode::GONE,
         ERROR_TOO_MANY_ATTEMPTS => StatusCode::TOO_MANY_REQUESTS,
+        ERROR_TOKEN_INVALID
+        | ERROR_INVALID_SLUG
+        | ERROR_INVALID_GAME
+        | ERROR_GAMES_FILE
+        | ERROR_INVALID_CATALOG_FILTER => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -223,6 +273,208 @@ async fn not_found(State(state): State<AppState>, context: RequestContext, uri: 
         render_not_found_page(&state.config, viewer, uri.path())
     })
     .await
+}
+
+/// The error page for a refusal, with its status.
+async fn error_page(state: &AppState, context: &RequestContext, error: &CommandError) -> Response {
+    page_for_viewer(state, context, status_of_error(error.code), |viewer| {
+        render_error_page(&state.config, viewer, error)
+    })
+    .await
+}
+
+/// The catalog view of a query string (`catalog_rules`), from the published games.
+pub async fn load_catalog_view(state: &AppState, query: &str) -> Result<CatalogView, CommandError> {
+    let filter = parse_catalog_filter(query)?;
+    let entries = published_catalog_entries(&state.pool).await?;
+    Ok(CatalogView {
+        shown: apply_catalog_filter(&entries, &filter),
+        tags: all_tags(&entries),
+        filter,
+    })
+}
+
+async fn catalog_page(
+    State(state): State<AppState>,
+    context: RequestContext,
+    RawQuery(query): RawQuery,
+) -> Response {
+    match load_catalog_view(&state, query.as_deref().unwrap_or("")).await {
+        Ok(view) => {
+            page_for_viewer(&state, &context, StatusCode::OK, |viewer| {
+                render_catalog_page(&state.config, viewer, &view)
+            })
+            .await
+        }
+        Err(error) => error_page(&state, &context, &error).await,
+    }
+}
+
+async fn game_page(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Path(slug): Path<String>,
+) -> Response {
+    match published_game(&state.pool, &slug).await {
+        Ok(game) => {
+            page_for_viewer(&state, &context, StatusCode::OK, |viewer| {
+                render_game_page(&state.config, viewer, &game)
+            })
+            .await
+        }
+        Err(error) => error_page(&state, &context, &error).await,
+    }
+}
+
+/// A Play page just made: the page for this viewer and the token it carries.
+pub struct StartedPlay {
+    pub game: PublishedGame,
+    pub play_token: String,
+    pub html: String,
+}
+
+/// Play (`site.game.play` and the Play form): needs a signed-in account and a published game; issues a
+/// play token and renders the Play page with it attached.
+pub async fn start_play(
+    state: &AppState,
+    context: &RequestContext,
+    slug: &str,
+) -> Result<StartedPlay, CommandError> {
+    let account = signed_in_account(&state.pool, context.session_token.as_deref())
+        .await?
+        .ok_or_else(not_signed_in_error)?;
+    let game = published_game(&state.pool, slug).await?;
+    let issued = issue_play_token(&state.pool, account.id, game.id).await?;
+    let viewer = PageViewer {
+        csrf_token: context.csrf.value.clone(),
+        account: Some(account.summary),
+    };
+    let html = render_play_page(&state.config, &viewer, &game, &issued.token);
+    Ok(StartedPlay {
+        game,
+        play_token: issued.token,
+        html,
+    })
+}
+
+/// Headers of every answer that carries a play token: never cached, never leaked as a Referer.
+fn add_secret_page_headers(response: &mut Response) {
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+}
+
+/// Fields of the Play form.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlayForm {
+    #[serde(default)]
+    pub csrf_token: String,
+}
+
+async fn play_form(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Path(slug): Path<String>,
+    Form(form): Form<PlayForm>,
+) -> Response {
+    let result = match check_csrf(&context.csrf, Some(&form.csrf_token)) {
+        Ok(()) => start_play(&state, &context, &slug).await,
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(started) => {
+            let mut response = (StatusCode::OK, Html(started.html)).into_response();
+            add_secret_page_headers(&mut response);
+            response
+        }
+        Err(error) => error_page(&state, &context, &error).await,
+    }
+}
+
+async fn build_file(
+    State(state): State<AppState>,
+    context: RequestContext,
+    Path(path): Path<String>,
+    uri: Uri,
+) -> Response {
+    let file = build_file_path(&state.builds_dir, &path)
+        .and_then(|file| content_type_of(&file).map(|content_type| (file, content_type)));
+    let Some((file, content_type)) = file else {
+        return not_found(State(state), context, uri).await;
+    };
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let mut response = ([(header::CONTENT_TYPE, content_type)], bytes).into_response();
+            response
+                .headers_mut()
+                .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+            response
+        }
+        Err(_) => not_found(State(state), context, uri).await,
+    }
+}
+
+/// Body of `POST /api/v1/game/verify-token`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifyTokenRequest {
+    pub token: String,
+    /// Optional: a verify retried with the same key gets the same allow instead of `token_used`.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// Answer of `POST /api/v1/game/verify-token`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum VerifyTokenAnswer {
+    Allow { player_id: String },
+    Deny { error: CommandError },
+}
+
+async fn verify_token_api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let server_key = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(crate::server_keys::bearer_key);
+    let result = match serde_json::from_str::<VerifyTokenRequest>(&body) {
+        Ok(request) => {
+            verify_play_token(
+                &state.pool,
+                &state.game_limits,
+                server_key,
+                &request.token,
+                request.idempotency_key.as_deref(),
+            )
+            .await
+        }
+        Err(error) => Err(CommandError {
+            code: ERROR_TOKEN_INVALID,
+            message: format!(
+                "the body must be JSON {{\"token\": \"<play token>\", \"idempotency_key\": \"<optional>\"}}: {error}"
+            ),
+        }),
+    };
+    let (status, answer) = match result {
+        Ok(VerifiedPlayer { player_id }) => {
+            (StatusCode::OK, VerifyTokenAnswer::Allow { player_id })
+        }
+        Err(error) => (
+            status_of_error(error.code),
+            VerifyTokenAnswer::Deny { error },
+        ),
+    };
+    let mut response = (status, Json(answer)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Fields of the sign-up form.
@@ -466,6 +718,22 @@ pub enum CommandOutcome {
     Health { report: HealthReport },
     /// The signed-in account (`site.account.whoami`).
     Account { account: AccountSummary },
+    /// The Play page (`site.game.play`): rendered for this session (it cannot be fetched again: a page
+    /// load would need a new token), with the token it carries, which an agent playing in place of a
+    /// browser hands to the game.
+    PlayPage {
+        path: String,
+        play_token: String,
+        html: String,
+    },
+    /// A game server's verify answer (`site.game.verify_token`): allowed as this per-game player id.
+    PlayerVerified { player_id: String },
+    /// `site.owner.games_seed`, `site.owner.games_load`.
+    GamesLoaded { loaded: GamesLoaded },
+    /// `site.owner.server_key_create`: the key is shown this once.
+    ServerKeyCreated { created: CreatedServerKey },
+    /// `site.owner.server_key_revoke`.
+    ServerKeysRevoked { revoked: RevokedServerKeys },
 }
 
 /// A command's outcome plus the cookies it sets (session cookie after sign-in, cleared after sign-out).
@@ -518,6 +786,9 @@ pub async fn execute_command(
     line: &str,
 ) -> Result<CommandResult, CommandError> {
     let call = parse_command_line(line)?;
+    if call.command.action.is_owner_only() {
+        return Err(owner_only_error(call.command.id));
+    }
     if call.command.action.changes_state() {
         check_csrf(&context.csrf, context.csrf_header.as_deref())?;
     }
@@ -584,6 +855,51 @@ pub async fn execute_command(
                 None => Err(not_signed_in_error()),
             }
         }
+        CommandAction::FilterCatalog => {
+            let filter = parse_catalog_filter(&arguments[0])?;
+            let query = filter.to_query_string();
+            let path = if query.is_empty() {
+                CATALOG_PATH.to_string()
+            } else {
+                format!("{CATALOG_PATH}?{query}")
+            };
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path,
+            }))
+        }
+        CommandAction::OpenGame => {
+            let game = published_game(&state.pool, &arguments[0]).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Page {
+                path: game_page_path(&game.slug),
+            }))
+        }
+        CommandAction::PlayGame => {
+            let started = start_play(state, context, &arguments[0]).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::PlayPage {
+                path: game_play_path(&started.game.slug),
+                play_token: started.play_token,
+                html: started.html,
+            }))
+        }
+        CommandAction::VerifyPlayToken => {
+            let verified = verify_play_token(
+                &state.pool,
+                &state.game_limits,
+                Some(&arguments[0]),
+                &arguments[1],
+                None,
+            )
+            .await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::PlayerVerified {
+                    player_id: verified.player_id,
+                },
+            ))
+        }
+        CommandAction::SeedGames
+        | CommandAction::LoadGames
+        | CommandAction::CreateServerKey
+        | CommandAction::RevokeServerKey => Err(owner_only_error(call.command.id)),
         CommandAction::NotImplemented { build_step } => {
             Err(not_implemented_error(&call.command, build_step))
         }
@@ -597,8 +913,12 @@ async fn run_command(
 ) -> Response {
     match execute_command(&state, &context, &request.line).await {
         Ok(result) => {
+            let carries_token = matches!(result.outcome, CommandOutcome::PlayPage { .. });
             let mut response = (StatusCode::OK, Json(result.outcome)).into_response();
             append_set_cookies(&mut response, &result.set_cookies);
+            if carries_token {
+                add_secret_page_headers(&mut response);
+            }
             response
         }
         Err(error) => (

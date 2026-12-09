@@ -9,6 +9,8 @@ publish.workspace = true
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 axum = "0.8.9"
 getrandom = "0.3.4"
+# HMAC-SHA256 for play tokens and per-game player ids (same `digest` 0.11 as sha2 and sqlx; already in the lock).
+hmac = "0.13.0"
 http-body-util = "0.1.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

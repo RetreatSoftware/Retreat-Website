@@ -2,16 +2,17 @@
 //! (no inline styles, no raw colors or sizes).
 
 use crate::commands::{
-    CommandError, LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, SIGNUP_COMMAND_ID,
+    CATALOG_COMMAND_ID, CommandError, LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, SIGNUP_COMMAND_ID,
     SIGNUP_PAGE_COMMAND_ID, form_path_of, page_path_of,
 };
 use crate::config::SiteConfig;
 use crate::html::{PageViewer, csrf_hidden_field, escape_html, render_page};
 
-/// The home page: a welcome and a note that the catalog arrives in a later build step
-/// (`site.catalog.open` is build step 3).
+/// The home page: a welcome and the way into the catalog (`site.catalog.open`). It needs no database, so
+/// it renders even when PostgreSQL is down.
 pub fn render_home_page(config: &SiteConfig, viewer: &PageViewer) -> String {
     let platform = escape_html(&config.platform_name);
+    let catalog_path = page_path_of(CATALOG_COMMAND_ID);
     let lead = match &viewer.account {
         Some(account) => format!(
             "Signed in as {}. One account for every game.",
@@ -22,8 +23,7 @@ pub fn render_home_page(config: &SiteConfig, viewer: &PageViewer) -> String {
     let body = format!(
         "<h1 class=\"page-title\">Welcome to {platform}</h1>\n\
          <p class=\"page-lead\">{lead}</p>\n\
-         <section class=\"panel\">\n<span class=\"panel__label\">Coming soon</span>\n\
-         <p class=\"panel__text\">The game catalog and player inventories are being built.</p>\n</section>"
+         <a class=\"button button--primary home-browse\" href=\"{catalog_path}\" data-command=\"{CATALOG_COMMAND_ID}\">Browse games</a>"
     );
     render_page(config, viewer, "Home", &body)
 }

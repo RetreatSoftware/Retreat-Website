@@ -9,10 +9,15 @@ use retreat_site::config::SiteConfig;
 use retreat_site::database::connect_lazy;
 use tower::ServiceExt;
 
+/// Site state whose database is never reachable (port 1): for pages that must not need it.
+pub fn state_without_database() -> AppState {
+    let pool = connect_lazy("postgres://postgres@127.0.0.1:1/none").expect("lazy pool");
+    AppState::new(SiteConfig::compiled().unwrap(), pool)
+}
+
 /// A router whose database is never reachable (port 1): for pages that must not need it.
 pub fn router_without_database() -> Router {
-    let pool = connect_lazy("postgres://postgres@127.0.0.1:1/none").expect("lazy pool");
-    router(AppState::new(SiteConfig::compiled().unwrap(), pool))
+    router(state_without_database())
 }
 
 /// Sends a request; `json` is the body of a POST. Returns status and body text.

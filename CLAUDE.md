@@ -12,7 +12,8 @@ verification and infrastructure rules apply only once this repository has code t
 Build step 1 (skeleton) is done (2026-12-09): workspace, config, design tokens, PostgreSQL with migrations, health
 check, home page, command registry, script runner with PNG snapshots, check runner, CI. Build step 2 (accounts and
 sessions) is done (2026-12-09): sign up, sign in, sign out with email and password, sessions, CSRF, rate limits,
-sign-up and sign-in pages, signed-in header; `CURRENT_BUILD_STEP` is 2. Next is step 3. Do not implement beyond what is
+sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, Play with a play token, verify-token
+API) is done (2026-12-09); `CURRENT_BUILD_STEP` is 3. Next is step 4 (ledger and wallet). Do not implement beyond what is
 explicitly requested; each later build step is its own session. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
@@ -24,6 +25,8 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 - `crates/retreat_site/`: the service (lib + binary `retreat_site`). Module map in `src/lib.rs`.
   - `assets/tokens.css`: THE design tokens (colors, spacing, sizes, fonts, `--logo-wordmark`). `assets/site.css`
     uses only `var(--...)`.
+  - `seeds/games.toml`: THE seeded game list (and the games file format the owner registers games with).
+  - `game_builds/`: static game builds served at `/builds/` (`stub/` is the stub build of the seeded games).
   - `migrations/`: one `.sql` file per schema change, `<YYYYMMDDNNNNNN>_<what>.sql`; never edit an applied one.
   - `tests/site/main.rs`: the one integration-test binary; one file per area.
 - `scripts/verify/`: `all.mjs` (THE gate list), `engine_runner.mjs` (pins the engine's check runner), `*.cmds` scripts.
@@ -37,6 +40,8 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   local server; PNGs in `target/snapshots/<name>.png` (open them).
 - `target/debug/retreat_site serve` (needs `RETREAT_DATABASE_URL`; `RETREAT_BIND`, default `127.0.0.1:8080`).
 - `target/debug/retreat_site commands`: every registered command id.
+- `target/debug/retreat_site owner <command line>` (needs `RETREAT_DATABASE_URL`): the owner's commands,
+  e.g. `owner site.owner.games_load games.toml`, `owner site.owner.server_key_create arena` (prints the key once).
 
 ## Decisions (agent, build step 1, 2026-12-09)
 
@@ -111,6 +116,64 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   duplicate email.
 - **New dependencies:** `argon2` 0.6 (hashing), `getrandom` 0.3 (salts and tokens), `sha2` 0.11 (session token
   hash; same `digest` version sqlx already uses). None locks the project in.
+
+## Decisions (agent, build step 3, 2026-12-09)
+
+- **Schema** (migration `20261209000003_games_and_play_tokens.sql`): `game` (spec fields plus `created_at`,
+  `updated_at`; slug unique and shape-checked; status draft/published/hidden), `game_media` (the spec's `order` is
+  `display_order`, because `order` is an SQL keyword), `game_tag`, `game_server_key` (SHA-256 only; a partial unique
+  index allows one active key per game), `play_token` (SHA-256 only), `platform_secret`.
+- **Statuses:** only `published` games are in the catalog, have a page and can be played; `draft` and `hidden`
+  answer `game_not_found` to players (one rule, `games::published_game`).
+- **Owner registration (D6):** the owner's commands `site.owner.games_seed`, `site.owner.games_load <file>`,
+  `site.owner.server_key_create <slug>`, `site.owner.server_key_revoke <slug>` are in the one registry but
+  `CommandAction::is_owner_only()`: they run only from `retreat_site owner <line>` (against `RETREAT_DATABASE_URL`)
+  and from `.cmds` scripts (`owner_commands.rs`); `POST /api/v1/commands` refuses them with `operator_only` (403).
+  A games file is TOML (`seeds/games.toml` is the example); loading upserts by slug and replaces tags and media in
+  one transaction, so loading the same file again changes nothing. The owner account must exist (`owner_not_found`);
+  only the compiled-in seed list may create its owner (`games-owner@example.com`, no password: nobody can sign in as
+  it). Seeds: three published games, one draft, one hidden, all on the stub build.
+- **Server key:** `rsk_` + 64 hex (32 random bytes), shown once, stored as SHA-256 (high entropy, so no slow hash);
+  sent as `Authorization: Bearer <key>`. Creating a key revokes the game's active one in the same transaction
+  (rotation); revoking is idempotent. Refusals: `server_key_missing`, `server_key_unknown`, `server_key_revoked` (401).
+- **Play token** (`play_tokens.rs`): `rpt1.<game_id>.<expires_unix>.<nonce 32 hex>.<HMAC-SHA256 64 hex>`, about 115
+  characters (engine limit 512). 5 minutes from issue by the database clock. Signed with the `play_token_signing`
+  secret; the database row (SHA-256 of the token) binds it to the account and game and makes it single-use. Verify
+  checks the key, then signature, game and expiry (pure), then spends it with one
+  `UPDATE ... WHERE used_at IS NULL AND expires_at > now()`, so of two verifies at once exactly one wins (tested).
+  A refused token is never spent. Optional `idempotency_key`: the same verify retried after a lost answer gets the
+  same allow; any other second verify gets `token_used`. Refusals: `token_invalid` 400, `token_wrong_game` 403,
+  `token_used` 409, `token_expired` 410. Old tokens are deleted a day after expiry. Verifies are rate-limited to 600
+  per minute per key (in memory, like the account limits).
+- **Secrets** (`platform_secrets.rs`): `play_token_signing` and `player_id_derivation` are 32 random bytes the service
+  stores in `platform_secret` on first use, so no config is needed and every process agrees. **`player_id_derivation`
+  must never change** (every game's player ids would change).
+- **Player id** (`player_ids.rs`): `p_` + the first 16 bytes (hex) of HMAC-SHA256(`player_id_derivation`,
+  `retreat-player-id-v1|<game_id>|<account_id>`): stable per game, unrelated across games, never the account id.
+- **How the token reaches the game:** Play is a POST form (CSRF, signed in) that answers the Play page directly
+  (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`); the page frames the build at
+  `<build_url>#play_token=<token>`. A URL fragment is never sent to a server (so never in server logs) and never in a
+  Referer. The build reads `location.hash`, removes it with `history.replaceState`, and (step 8) calls
+  `__retreat.command("net.identify <token>")`, so the engine's network Hello carries it to the game server, whose
+  `NetIdentityCheck` calls `POST /api/v1/game/verify-token` and uses `player_id`. No engine change. Build URLs never
+  contain `#`. Note for step 8: `NetIdentityCheck::check` is synchronous and must not block, so the arena's server
+  needs a way to answer after the HTTP call returns (e.g. deny-then-retry or a check that waits on a prepared
+  answer); decide that there.
+- **`site.game.play` over the command API** answers `play_page` with `path`, `play_token` and the rendered `html`
+  (a page load would need a new token, so the page cannot be fetched again); the same `no-store` headers apply.
+  `site.game.verify_token <server_key> <token>` runs the same verify as the HTTP API, for scripts.
+- **Builds (D7):** `GET /builds/<path>` serves files from `RETREAT_BUILDS_DIR` (default: the crate's `game_builds/`),
+  known types only, no `..` or empty parts (`game_builds.rs`). Builds are trusted code (owner-registered) on the
+  site's origin; serve them from a separate origin once third-party builds exist (Forge publishing).
+- **Catalog:** `site.catalog.open` is `/games`; `site.catalog.filter <query>` takes the same query string as the
+  page's form (`q` search over title, description and tags; `sort` newest|title; `tag`), parsed by
+  `catalog_rules.rs`; filtering is in Rust over the published games. The home page links the catalog and needs no
+  database. The header has a "Games" link. Game pages show title, tags, media (auto-fit grid), description and Play
+  ("Sign in to play" when signed out); rankings, item types and listings are left out until their steps.
+- **Scripts:** `remember <name> <field>` keeps a field of the previous answer and `${name}` uses it, for values the
+  site makes at random (keys, tokens); the printed line keeps `${name}`, so secrets are not echoed.
+  `scripts/verify/catalog.cmds` covers seeding, keys, catalog, filters, game pages, Play and the token flow.
+- **New dependency:** `hmac` 0.13 (already in the lock through sqlx; same `digest` 0.11). No lock-in.
 
 ## Decisions (approved by the user, 2026-12-09)
 

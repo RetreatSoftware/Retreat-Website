@@ -225,30 +225,48 @@ pub async fn log_out(pool: &PgPool, token: Option<&str>) -> Result<(), CommandEr
         .map_err(|error| database_error("finishing the sign-out", error))
 }
 
+/// A signed-in account: its id (never shown to players or games) and what pages show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedInAccount {
+    pub id: i64,
+    pub summary: AccountSummary,
+}
+
 /// The account of a session token, or `None` when the token is missing, malformed, unknown or expired.
 /// A malformed token never reaches the database.
 pub async fn account_of_session(
     pool: &PgPool,
     token: Option<&str>,
 ) -> Result<Option<AccountSummary>, CommandError> {
+    Ok(signed_in_account(pool, token)
+        .await?
+        .map(|account| account.summary))
+}
+
+/// Like `account_of_session`, with the account id (for actions such as issuing a play token).
+pub async fn signed_in_account(
+    pool: &PgPool,
+    token: Option<&str>,
+) -> Result<Option<SignedInAccount>, CommandError> {
     let Some(token) = token.filter(|token| is_well_formed_token(token)) else {
         return Ok(None);
     };
     let row = sqlx::query(
-        "SELECT a.display_name, a.email, \
-                extract(epoch FROM s.expires_at)::bigint, extract(epoch FROM now())::bigint \
-         FROM account_session s JOIN account a ON a.id = s.account_id WHERE s.token_sha256 = $1",
+        "SELECT a.id, a.display_name, a.email,                 extract(epoch FROM s.expires_at)::bigint, extract(epoch FROM now())::bigint          FROM account_session s JOIN account a ON a.id = s.account_id WHERE s.token_sha256 = $1",
     )
     .bind(token_sha256(token))
     .fetch_optional(pool)
     .await
     .map_err(|error| database_error("reading the session", error))?;
     Ok(row.and_then(|row| {
-        let expires_at: i64 = row.get(2);
-        let now: i64 = row.get(3);
-        session_is_active(expires_at, now).then(|| AccountSummary {
-            display_name: row.get(0),
-            email: row.get(1),
+        let expires_at: i64 = row.get(3);
+        let now: i64 = row.get(4);
+        session_is_active(expires_at, now).then(|| SignedInAccount {
+            id: row.get(0),
+            summary: AccountSummary {
+                display_name: row.get(1),
+                email: row.get(2),
+            },
         })
     }))
 }

@@ -67,29 +67,6 @@ a {
   color: var(--color-text-secondary);
 }
 
-.panel {
-  background: var(--color-surface);
-  border: var(--size-border) solid var(--color-border);
-  border-radius: var(--size-radius);
-  padding: var(--space-4);
-}
-
-.panel__label {
-  display: inline-block;
-  margin-bottom: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  background: var(--color-accent);
-  color: var(--color-text);
-  border-radius: var(--size-radius);
-  font-size: var(--font-size-small);
-  font-weight: var(--font-weight-bold);
-}
-
-.panel__text {
-  margin: 0;
-  color: var(--color-text-secondary);
-}
-
 /* Header account area (build step 2): sign-in/sign-up links, or the display name and sign out. */
 .site-account {
   margin-left: auto;
@@ -212,4 +189,226 @@ a:focus-visible {
 
 .form-error__message {
   margin: 0;
+}
+
+/* Site navigation in the header (build step 3). */
+.site-nav {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.site-nav__link {
+  text-decoration: none;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.site-nav__link:hover {
+  color: var(--color-text);
+}
+
+.home-browse {
+  padding: var(--space-2) var(--space-4);
+}
+
+.breadcrumb {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.breadcrumb a {
+  color: var(--color-text-secondary);
+}
+
+/* Catalog: search and sort, tag filters, the game grid. */
+.catalog-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.catalog-controls__label {
+  font-weight: var(--font-weight-medium);
+}
+
+.catalog-controls__search {
+  width: var(--size-search-width);
+}
+
+.tag-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
+.tag-filter {
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-raised);
+  border-radius: var(--size-radius);
+  font-size: var(--font-size-small);
+  text-decoration: none;
+}
+
+.tag-filter:hover,
+.tag-filter[aria-current="page"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.catalog-count {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+/* Columns follow the width and the number of cards (auto-fill), never a fixed count. */
+.game-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-card-min-width), var(--size-grid-fraction)));
+  gap: var(--space-4);
+}
+
+.game-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  overflow: hidden;
+}
+
+.game-card:hover {
+  border-color: var(--color-accent);
+}
+
+.game-card__link {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+}
+
+.game-card__image {
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--ratio-media);
+  object-fit: cover;
+  background: var(--color-raised);
+}
+
+.game-card__title {
+  padding: var(--space-3) var(--space-3) 0;
+  font-weight: var(--font-weight-bold);
+}
+
+.game-card__text {
+  margin: var(--space-1) 0 0;
+  padding: 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.game-card .tag-list {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  margin-top: auto;
+}
+
+.tag-list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.tag {
+  padding: 0 var(--space-2);
+  background: var(--color-raised);
+  border-radius: var(--size-radius);
+  font-size: var(--font-size-small);
+}
+
+/* Game page: media and description, with the Play panel beside them. */
+.game-layout {
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-grid-fraction)) var(--size-play-panel-width);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* Media share the row (auto-fit: one entry takes the whole width, more entries split it). */
+.game-media {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--size-card-min-width), var(--size-grid-fraction)));
+  gap: var(--space-3);
+}
+
+.game-media__image,
+.game-media__video {
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--ratio-media);
+  object-fit: cover;
+  border-radius: var(--size-radius);
+  background: var(--color-raised);
+}
+
+.game-description__text {
+  margin: 0 0 var(--space-3);
+}
+
+.play-panel {
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  padding: var(--space-4);
+}
+
+.play-panel__title {
+  margin: 0 0 var(--space-1);
+  font-weight: var(--font-weight-bold);
+}
+
+.play-panel__text {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.play-panel__form {
+  margin: 0;
+}
+
+.play-panel__button {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: center;
+}
+
+/* Play page: the game build in a frame. */
+.play-frame {
+  display: block;
+  width: 100%;
+  height: var(--size-play-frame-height);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+  background: var(--color-raised);
+}
+
+.play-note {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
 }

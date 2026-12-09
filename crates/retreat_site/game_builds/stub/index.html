@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Stub game build</title>
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/builds/stub/stub.css">
+</head>
+<body>
+<!--
+  The stub build of the seeded games (build step 3). It shows how a game build receives its play token:
+  the Play page loads the build with `#play_token=<token>` (the URL fragment is never sent to a server
+  and never put in a Referer header). The build reads it, removes it from the address bar at once, and a
+  real build hands it to the engine with `__retreat.command("net.identify <token>")`, so the network
+  Hello carries it to the game server, which verifies it with POST /api/v1/game/verify-token.
+-->
+<main class="stub">
+  <p class="stub__label">Stub game build</p>
+  <h1 class="stub__title" id="stub-status">Waiting for a play token</h1>
+  <p class="stub__text" id="stub-detail">Open this build from a game's Play button.</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var fragment = new URLSearchParams(window.location.hash.slice(1));
+  var token = fragment.get("play_token");
+  if (!token) { return; }
+  // Remove the token from the address bar and history before anything else runs.
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  window.__retreatPlayToken = token;
+  document.getElementById("stub-status").textContent = "Play token received";
+  document.getElementById("stub-detail").textContent =
+    "A " + token.length + "-character single-use token, valid for 5 minutes. A real build sends it to its game server in the network Hello.";
+})();
+</script>
+</body>
+</html>

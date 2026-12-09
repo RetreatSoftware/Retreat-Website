@@ -1,6 +1,6 @@
 use retreat_site::script_runner::{ScriptLine, parse_script, run_script};
 
-use crate::support::router_without_database;
+use crate::support::state_without_database;
 
 #[test]
 fn parse_reads_commands_and_directives_and_skips_comments() {
@@ -36,10 +36,10 @@ fn parse_errors_name_the_line() {
 #[tokio::test]
 async fn a_passing_script_runs_every_line() {
     let script = parse_script(
-        "site.catalog.open\nexpect_error not_implemented\nsite.home.open\nexpect_status 200\nexpect_text Welcome to Retreat\n",
+        "site.wallet.open\nexpect_error not_implemented\nsite.home.open\nexpect_status 200\nexpect_text Welcome to Retreat\n",
     )
     .unwrap();
-    let written = run_script(&router_without_database(), &script, None)
+    let written = run_script(&state_without_database(), &script, None)
         .await
         .expect("script passes");
     assert!(written.is_empty());
@@ -47,9 +47,9 @@ async fn a_passing_script_runs_every_line() {
 
 #[tokio::test]
 async fn failures_name_the_line_and_what_to_do() {
-    let router = router_without_database();
+    let state = state_without_database();
     let unexpected_error = parse_script("site.home.open\nsite.wallet.open\n").unwrap();
-    let message = run_script(&router, &unexpected_error, None)
+    let message = run_script(&state, &unexpected_error, None)
         .await
         .unwrap_err();
     assert!(
@@ -59,7 +59,7 @@ async fn failures_name_the_line_and_what_to_do() {
 
     let missing_text = parse_script("site.home.open\nexpect_text no such text\n").unwrap();
     assert!(
-        run_script(&router, &missing_text, None)
+        run_script(&state, &missing_text, None)
             .await
             .unwrap_err()
             .contains("line 2")
@@ -67,7 +67,7 @@ async fn failures_name_the_line_and_what_to_do() {
 
     let no_page = parse_script("expect_status 200\n").unwrap();
     assert!(
-        run_script(&router, &no_page, None)
+        run_script(&state, &no_page, None)
             .await
             .unwrap_err()
             .contains("no page is open")
@@ -75,9 +75,51 @@ async fn failures_name_the_line_and_what_to_do() {
 
     let snapshot_offline = parse_script("site.home.open\nsnapshot home\n").unwrap();
     assert!(
-        run_script(&router, &snapshot_offline, None)
+        run_script(&state, &snapshot_offline, None)
             .await
             .unwrap_err()
             .contains("live server")
     );
+}
+
+#[test]
+fn remember_lines_parse_and_values_substitute() {
+    use retreat_site::script_runner::{json_field, substitute_remembered};
+    use std::collections::BTreeMap;
+    let lines = parse_script("remember key created.server_key\n").unwrap();
+    assert_eq!(
+        lines[0].line,
+        ScriptLine::Remember {
+            name: "key".into(),
+            field: "created.server_key".into()
+        }
+    );
+    assert!(parse_script("remember key").unwrap_err().contains("line 1"));
+    assert!(
+        parse_script("remember b-d x")
+            .unwrap_err()
+            .contains("line 1")
+    );
+
+    let answer = serde_json::json!({ "created": { "server_key": "rsk_1", "n": 2 } });
+    assert_eq!(
+        json_field(&answer, "created.server_key").as_deref(),
+        Some("rsk_1")
+    );
+    assert_eq!(json_field(&answer, "created.n").as_deref(), Some("2"));
+    assert_eq!(json_field(&answer, "missing"), None);
+
+    let mut remembered = BTreeMap::new();
+    remembered.insert("key".to_string(), "rsk_1".to_string());
+    remembered.insert("token".to_string(), "rpt1.x".to_string());
+    assert_eq!(
+        substitute_remembered("site.game.verify_token ${key} ${token}", &remembered).unwrap(),
+        "site.game.verify_token rsk_1 rpt1.x"
+    );
+    assert!(
+        substitute_remembered("a ${nope}", &remembered)
+            .unwrap_err()
+            .contains("remember nope")
+    );
+    assert!(substitute_remembered("a ${key", &remembered).is_err());
 }

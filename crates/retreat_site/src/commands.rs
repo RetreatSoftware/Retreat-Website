@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 /// The build step this repository is at (WEBSITE_SPEC.md section 12). Raised by the step that implements more.
-pub const CURRENT_BUILD_STEP: u8 = 2;
+pub const CURRENT_BUILD_STEP: u8 = 3;
 
 /// The id of the home page command; the header logo dispatches it.
 pub const HOME_COMMAND_ID: &str = "site.home.open";
@@ -20,6 +20,36 @@ pub const SIGNUP_COMMAND_ID: &str = "site.account.signup";
 pub const LOGIN_COMMAND_ID: &str = "site.account.login";
 pub const LOGOUT_COMMAND_ID: &str = "site.account.logout";
 pub const WHOAMI_COMMAND_ID: &str = "site.account.whoami";
+
+/// Game command ids (build step 3).
+pub const CATALOG_COMMAND_ID: &str = "site.catalog.open";
+pub const CATALOG_FILTER_COMMAND_ID: &str = "site.catalog.filter";
+pub const GAME_OPEN_COMMAND_ID: &str = "site.game.open";
+pub const GAME_PLAY_COMMAND_ID: &str = "site.game.play";
+pub const VERIFY_TOKEN_COMMAND_ID: &str = "site.game.verify_token";
+/// Owner (operator) command ids: run from the `retreat_site owner` CLI and `.cmds` scripts only.
+pub const GAMES_SEED_COMMAND_ID: &str = "site.owner.games_seed";
+pub const GAMES_LOAD_COMMAND_ID: &str = "site.owner.games_load";
+pub const SERVER_KEY_CREATE_COMMAND_ID: &str = "site.owner.server_key_create";
+pub const SERVER_KEY_REVOKE_COMMAND_ID: &str = "site.owner.server_key_revoke";
+
+/// The catalog page (`GET`, query `q`, `sort`, `tag`: `catalog_rules`).
+pub const CATALOG_PATH: &str = "/games";
+/// Route patterns of a game's page (`GET`) and its Play form (`POST`, answers the Play page).
+pub const GAME_PAGE_ROUTE: &str = "/games/{slug}";
+pub const GAME_PLAY_ROUTE: &str = "/games/{slug}/play";
+/// The game server API: verify a play token (`Authorization: Bearer <server key>`).
+pub const VERIFY_TOKEN_PATH: &str = "/api/v1/game/verify-token";
+
+/// The page path of the game `slug` (matches `GAME_PAGE_ROUTE`). The slug must be valid.
+pub fn game_page_path(slug: &str) -> String {
+    format!("{CATALOG_PATH}/{slug}")
+}
+
+/// The Play form path of the game `slug` (matches `GAME_PLAY_ROUTE`). The slug must be valid.
+pub fn game_play_path(slug: &str) -> String {
+    format!("{CATALOG_PATH}/{slug}/play")
+}
 
 /// Where the account pages live. `GET` shows the form, `POST` submits it (the same path), so a form's
 /// `action` and its command's page are one value.
@@ -43,6 +73,23 @@ pub enum CommandAction {
     LogOut { form_path: &'static str },
     /// Reports the signed-in account, or fails with `not_signed_in`.
     WhoAmI,
+    /// Opens the catalog with a filter (`site.catalog.filter <query>`, `catalog_rules`).
+    FilterCatalog,
+    /// Opens a published game's page (`game_not_found` otherwise).
+    OpenGame,
+    /// Issues a play token for the signed-in account and opens the Play page (`game_access`).
+    PlayGame,
+    /// What a game server does: verifies and spends a play token with the game's server key, the same
+    /// function as `POST /api/v1/game/verify-token`.
+    VerifyPlayToken,
+    /// Owner only: loads the compiled-in seed game list (`games::seed_games`).
+    SeedGames,
+    /// Owner only: registers or updates the games of a games file (`games::load_games_file`).
+    LoadGames,
+    /// Owner only: creates a game's server key (shown once) and revokes its previous one.
+    CreateServerKey,
+    /// Owner only: revokes a game's server key.
+    RevokeServerKey,
     /// Registered for a later build step; executing it fails with `not_implemented`.
     NotImplemented { build_step: u8 },
 }
@@ -54,10 +101,41 @@ impl CommandAction {
         match self {
             CommandAction::SignUp { .. }
             | CommandAction::LogIn { .. }
-            | CommandAction::LogOut { .. } => true,
+            | CommandAction::LogOut { .. }
+            | CommandAction::PlayGame
+            | CommandAction::VerifyPlayToken
+            | CommandAction::SeedGames
+            | CommandAction::LoadGames
+            | CommandAction::CreateServerKey
+            | CommandAction::RevokeServerKey => true,
             CommandAction::OpenPage { .. }
             | CommandAction::CheckHealth
             | CommandAction::WhoAmI
+            | CommandAction::FilterCatalog
+            | CommandAction::OpenGame
+            | CommandAction::NotImplemented { .. } => false,
+        }
+    }
+
+    /// True for the owner's commands (decision D6: only the owner registers games and manages keys). They
+    /// run only from the `retreat_site owner` CLI and `.cmds` scripts (`owner_commands.rs`), which act on the
+    /// database directly; `POST /api/v1/commands` refuses them with `operator_only`.
+    pub fn is_owner_only(self) -> bool {
+        match self {
+            CommandAction::SeedGames
+            | CommandAction::LoadGames
+            | CommandAction::CreateServerKey
+            | CommandAction::RevokeServerKey => true,
+            CommandAction::OpenPage { .. }
+            | CommandAction::CheckHealth
+            | CommandAction::SignUp { .. }
+            | CommandAction::LogIn { .. }
+            | CommandAction::LogOut { .. }
+            | CommandAction::WhoAmI
+            | CommandAction::FilterCatalog
+            | CommandAction::OpenGame
+            | CommandAction::PlayGame
+            | CommandAction::VerifyPlayToken
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -90,22 +168,59 @@ pub const SITE_COMMANDS: &[SiteCommand] = &[
         action: CommandAction::CheckHealth,
     },
     SiteCommand {
-        id: "site.catalog.open",
+        id: CATALOG_COMMAND_ID,
         arguments: &[],
         summary: "Open the catalog of published games",
-        action: CommandAction::NotImplemented { build_step: 3 },
+        action: CommandAction::OpenPage { path: CATALOG_PATH },
+    },
+    // One argument without spaces: the catalog query string, e.g. `q=dungeon+crawler&sort=title&tag=rpg`.
+    SiteCommand {
+        id: CATALOG_FILTER_COMMAND_ID,
+        arguments: &["query"],
+        summary: "Open the catalog searched, sorted or filtered by tag (query: q=..&sort=newest|title&tag=..)",
+        action: CommandAction::FilterCatalog,
     },
     SiteCommand {
-        id: "site.game.open",
+        id: GAME_OPEN_COMMAND_ID,
         arguments: &["slug"],
         summary: "Open a game's page",
-        action: CommandAction::NotImplemented { build_step: 3 },
+        action: CommandAction::OpenGame,
     },
     SiteCommand {
-        id: "site.game.play",
+        id: GAME_PLAY_COMMAND_ID,
         arguments: &["slug"],
-        summary: "Play a game in the browser",
-        action: CommandAction::NotImplemented { build_step: 3 },
+        summary: "Play a game in the browser (signed in; issues a 5-minute single-use play token)",
+        action: CommandAction::PlayGame,
+    },
+    SiteCommand {
+        id: VERIFY_TOKEN_COMMAND_ID,
+        arguments: &["server_key", "token"],
+        summary: "As a game server: verify and spend a play token (answers the per-game player id)",
+        action: CommandAction::VerifyPlayToken,
+    },
+    SiteCommand {
+        id: GAMES_SEED_COMMAND_ID,
+        arguments: &[],
+        summary: "Owner: register the seeded game list (development, tests, scripts)",
+        action: CommandAction::SeedGames,
+    },
+    SiteCommand {
+        id: GAMES_LOAD_COMMAND_ID,
+        arguments: &["file"],
+        summary: "Owner: register or update the games of a games file (.toml, format in seeds/games.toml)",
+        action: CommandAction::LoadGames,
+    },
+    SiteCommand {
+        id: SERVER_KEY_CREATE_COMMAND_ID,
+        arguments: &["slug"],
+        summary: "Owner: create a game's server key (shown once; revokes the previous key)",
+        action: CommandAction::CreateServerKey,
+    },
+    SiteCommand {
+        id: SERVER_KEY_REVOKE_COMMAND_ID,
+        arguments: &["slug"],
+        summary: "Owner: revoke a game's server key",
+        action: CommandAction::RevokeServerKey,
     },
     SiteCommand {
         id: SIGNUP_PAGE_COMMAND_ID,

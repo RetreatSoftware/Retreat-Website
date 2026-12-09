@@ -29,6 +29,13 @@
   --size-radius: 4px;
   --size-focus-outline: 2px;
   --size-form-max-width: 440px;
+  /* Catalog and game pages (build step 3) */
+  --size-card-min-width: 260px;
+  --size-play-panel-width: 300px;
+  --size-play-frame-height: 540px;
+  --size-search-width: 320px;
+  --size-grid-fraction: 1fr;
+  --ratio-media: 16 / 9;
 
   /* Typography: one system sans-serif stack, no font download */
   --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

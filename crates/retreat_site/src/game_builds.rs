@@ -1,0 +1,99 @@
+//! Static game builds (decision D7): `GET /builds/<path>` serves files from the builds folder, which holds
+//! one folder per build (`stub/` is the stub build of the seeded games; step 8 adds the arena shooter's
+//! release web build). The folder is `RETREAT_BUILDS_DIR`, or `crates/retreat_site/game_builds` of the
+//! source tree the binary was built from.
+//!
+//! Builds are trusted code: only the owner registers games (decision D6). They are served from the site's
+//! own origin with `Referrer-Policy: no-referrer`. When third-party builds arrive (Forge publishing), serve
+//! builds from a separate origin instead.
+
+use std::path::{Path, PathBuf};
+
+/// The builds folder of this process.
+pub fn default_builds_dir() -> PathBuf {
+    match std::env::var_os("RETREAT_BUILDS_DIR") {
+        Some(folder) => PathBuf::from(folder),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("game_builds"),
+    }
+}
+
+/// The file under `root` that the request path `relative` (the part after `/builds/`) names, or `None`
+/// when it could leave `root` or is not a plain relative path: empty parts, `.`, `..`, backslashes, a
+/// drive or a leading slash are refused. Pure (does not touch the disk).
+pub fn build_file_path(root: &Path, relative: &str) -> Option<PathBuf> {
+    if relative.is_empty() || relative.contains('\\') || relative.contains(':') {
+        return None;
+    }
+    let mut path = root.to_path_buf();
+    for part in relative.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
+}
+
+/// The `Content-Type` of a build file by its extension; `None` for types the site does not serve.
+pub fn content_type_of(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "wasm" => "application/wasm",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "webm" => "video/webm",
+        "mp4" => "video/mp4",
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "bin" => "application/octet-stream",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_stay_inside_the_builds_folder() {
+        let root = Path::new("/srv/builds");
+        assert_eq!(
+            build_file_path(root, "stub/index.html"),
+            Some(PathBuf::from("/srv/builds/stub/index.html"))
+        );
+        for bad in [
+            "",
+            "../etc/passwd",
+            "stub/../../x",
+            "stub//x",
+            "./x",
+            "stub\\x",
+            "C:/x",
+            "stub/",
+        ] {
+            assert_eq!(build_file_path(root, bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_known_types_are_served() {
+        assert_eq!(
+            content_type_of(Path::new("a/index.html")),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(
+            content_type_of(Path::new("a/game.WASM")),
+            Some("application/wasm")
+        );
+        assert_eq!(content_type_of(Path::new("a/secret.toml")), None);
+        assert_eq!(content_type_of(Path::new("a/noextension")), None);
+    }
+}

@@ -6,6 +6,7 @@ mod commands;
 mod config;
 mod database;
 mod design_tokens;
+mod games;
 mod pages;
 mod script_runner;
 mod support;

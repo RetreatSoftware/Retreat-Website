@@ -3,8 +3,8 @@
 
 use crate::accounts::AccountSummary;
 use crate::commands::{
-    HOME_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID,
-    form_path_of, page_path_of,
+    CATALOG_COMMAND_ID, HOME_COMMAND_ID, LOGIN_PAGE_COMMAND_ID, LOGOUT_COMMAND_ID,
+    SIGNUP_PAGE_COMMAND_ID, form_path_of, page_path_of,
 };
 use crate::config::SiteConfig;
 use crate::session_tokens::CSRF_FORM_FIELD;
@@ -81,10 +81,12 @@ pub fn render_page(
 pub fn render_site_header(config: &SiteConfig, viewer: &PageViewer) -> String {
     let platform = escape_html(&config.platform_name);
     let home_path = page_path_of(HOME_COMMAND_ID);
+    let catalog_path = page_path_of(CATALOG_COMMAND_ID);
     let account_area = render_header_account_area(viewer);
     format!(
         "<header class=\"site-header\"><div class=\"site-header__inner\">\
          <a class=\"site-logo\" href=\"{home_path}\" data-command=\"{HOME_COMMAND_ID}\" aria-label=\"{platform} home\"></a>\
+         <nav class=\"site-nav\" aria-label=\"Site\"><a class=\"site-nav__link\" href=\"{catalog_path}\" data-command=\"{CATALOG_COMMAND_ID}\">Games</a></nav>\
          {account_area}</div></header>"
     )
 }

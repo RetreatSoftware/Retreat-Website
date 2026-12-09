@@ -972,6 +972,7 @@ dependencies = [
  "argon2",
  "axum",
  "getrandom 0.3.4",
+ "hmac",
  "http-body-util",
  "serde",
  "serde_json",

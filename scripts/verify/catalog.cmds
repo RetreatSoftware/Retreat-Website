@@ -1,0 +1,65 @@
+# Catalog, game page and Play with a play token (build step 3), then the token flow a game server runs:
+# verify allows once with a per-game player id, a second verify is denied, a revoked key is refused.
+# PNGs: target/snapshots/catalog.png, catalog_tag.png, game_page.png, game_page_signed_in.png, play.png.
+# Run: target/debug/retreat_site run-script scripts/verify/catalog.cmds
+#
+# The owner registers the seeded games and creates the arena's server key (shown once; kept as ${key}).
+site.owner.games_seed
+expect_text "arena"
+site.owner.server_key_create arena
+remember key created.server_key
+# The catalog: published games only, newest first, search, sort and tags.
+site.catalog.open
+expect_status 200
+expect_text data-catalog-count="3"
+expect_text data-game-slug="arena"
+expect_text data-game-slug="dungeon-crawler"
+expect_text data-game-slug="block-garden"
+snapshot catalog
+site.catalog.filter tag=multiplayer&sort=title
+expect_text data-catalog-count="2"
+expect_text aria-current="page">multiplayer<
+snapshot catalog_tag
+site.catalog.filter q=garden
+expect_text data-catalog-count="1"
+site.catalog.filter sort=price
+expect_error invalid_catalog_filter
+# Draft and hidden games have no page.
+site.game.open forge-demo
+expect_error game_not_found
+site.game.open old-prototype
+expect_error game_not_found
+# The game page: description, media, and "Sign in to play" while signed out.
+site.game.open arena
+expect_status 200
+expect_text data-game-slug="arena">Arena<
+expect_text arena-2.svg
+expect_text Sign in to play
+snapshot game_page
+site.game.play arena
+expect_error not_signed_in
+# Signed in: the Play button, then the Play page with the stub build and the token in the fragment.
+site.account.signup player@example.com Player_One long-password-1
+site.game.open arena
+expect_text data-command="site.game.play"
+snapshot game_page_signed_in
+site.game.play arena
+remember token play_token
+expect_text #play_token=rpt1.
+expect_text Playing Arena
+snapshot play
+# The game server's side: allow once, then deny the same token.
+site.game.verify_token ${key} ${token}
+expect_text "player_id":"p_
+site.game.verify_token ${key} ${token}
+expect_error token_used
+# A token for the arena is refused by another game's key, and a revoked key is refused.
+site.owner.server_key_create dungeon-crawler
+remember crawler_key created.server_key
+site.game.play arena
+remember token2 play_token
+site.game.verify_token ${crawler_key} ${token2}
+expect_error token_wrong_game
+site.owner.server_key_revoke arena
+site.game.verify_token ${key} ${token2}
+expect_error server_key_revoked
