@@ -41,7 +41,7 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 ## Commands
 
 - `node scripts/verify/all.mjs --fast [--verify home]` while working; the full check runs through the check queue:
-  `node ../Retreat-Engine-3D/scripts/checks/queue_submit.mjs --wait` after committing.
+  `node ../Retreat-Engine-3D/scripts/checks/queue_submit.mjs --risk <low|medium|high> --wait` (level: root `CLAUDE.md`, "When to run which checks") after committing.
 - `target/debug/retreat_site run-script scripts/verify/<name>.cmds`: a script against a throwaway database and a live
   local server; PNGs in `target/snapshots/<name>.png` (open them).
 - `target/debug/retreat_site serve` (needs `RETREAT_DATABASE_URL`; `RETREAT_BIND`, default `127.0.0.1:8080`).

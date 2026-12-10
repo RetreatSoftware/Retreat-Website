@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 /** This repository's root; every script here runs from it. */
 export const WEBSITE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const ENGINE_REPOSITORY = "https://github.com/RetreatSoftware/Retreat-Engine-3D.git";
-export const ENGINE_RUNNER_COMMIT = "458b4e5a9d8d023f1456caa52be8b340933e1f4c";
+export const ENGINE_RUNNER_COMMIT = "e3842134148e314ef5999dc49e19b7b97dab8007";
 
 /** The engine `scripts` folder holding `checks/run_checks.mjs`. */
 export function engineScripts() {
