@@ -1,10 +1,10 @@
 # The home page (build step 1): rendered with the design tokens, the RETREAT wordmark in the one header
-# logo slot, the health check green, and a later-step command (step 7) failing with a clear error.
+# logo slot, the health check green, and a refused command (signed out) failing with a clear error.
 # Run: target/debug/retreat_site run-script scripts/verify/home.cmds   (PNG: target/snapshots/home.png)
 site.health.check
 expect_text "status":"ok"
-site.game.scores_report key {}
-expect_error not_implemented
+site.account.whoami
+expect_error not_signed_in
 site.home.open
 expect_status 200
 expect_text class="site-logo"

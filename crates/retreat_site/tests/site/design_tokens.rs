@@ -22,6 +22,8 @@ use retreat_site::pages::{
     LogInFormState, SignUpFormState, render_home_page, render_login_page, render_not_found_page,
     render_signup_page,
 };
+use retreat_site::ranking_rules::RankedEntry;
+use retreat_site::rankings::BoardRanking;
 use retreat_site::wallet::{WalletEntry, WalletView};
 use retreat_site::wallet_pages::render_wallet_page;
 
@@ -100,11 +102,19 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
         render_signup_page(&config, &signed_out, &SignUpFormState::default()),
         render_login_page(&config, &signed_out, &LogInFormState::default()),
         render_catalog_page(&config, &signed_out, &catalog_view()),
-        render_game_page(&config, &signed_out, &game(), &[], &GameListings::default()),
+        render_game_page(
+            &config,
+            &signed_out,
+            &game(),
+            &[],
+            &[],
+            &GameListings::default(),
+        ),
         render_game_page(
             &config,
             &signed_in,
             &game(),
+            &rankings(),
             &item_types(),
             &GameListings {
                 listings: vec![listing(7, 1)],
@@ -207,6 +217,33 @@ fn catalog_view() -> CatalogView {
         }],
         tags: vec!["shooter".into()],
     }
+}
+
+fn rankings() -> Vec<BoardRanking> {
+    vec![
+        BoardRanking {
+            board_key: "best_score".to_string(),
+            name: "Best score".to_string(),
+            order: "higher_is_better".to_string(),
+            scope: "all_time".to_string(),
+            period: "all".to_string(),
+            week_start: None,
+            entries: vec![RankedEntry {
+                rank: 1,
+                display_name: "Ada".to_string(),
+                value: 12_500,
+            }],
+        },
+        BoardRanking {
+            board_key: "fastest_run".to_string(),
+            name: "Fastest run".to_string(),
+            order: "lower_is_better".to_string(),
+            scope: "weekly".to_string(),
+            period: "2026-W50".to_string(),
+            week_start: Some("Mon 7 Dec 2026".to_string()),
+            entries: Vec::new(),
+        },
+    ]
 }
 
 fn item_types() -> Vec<TradableItemType> {

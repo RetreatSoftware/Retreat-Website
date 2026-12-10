@@ -239,7 +239,7 @@ fn a_rest_argument_takes_the_rest_of_the_line_with_spaces() {
 #[test]
 fn market_commands_are_real_from_step_6_and_their_writes_need_csrf() {
     use retreat_site::commands::{CURRENT_BUILD_STEP, find_command, page_path_of};
-    assert_eq!(CURRENT_BUILD_STEP, 6);
+    const { assert!(CURRENT_BUILD_STEP >= 6) };
     for (id, changes_state) in [
         ("site.market.open", false),
         ("site.market.filter", false),
@@ -258,11 +258,30 @@ fn market_commands_are_real_from_step_6_and_their_writes_need_csrf() {
     }
     assert_eq!(page_path_of("site.market.open"), "/market");
     assert_eq!(page_path_of("site.trades.open"), "/trades");
+}
+
+#[test]
+fn ranking_commands_are_real_from_step_7_and_no_stub_is_left() {
+    use retreat_site::commands::{CURRENT_BUILD_STEP, find_command};
+    assert_eq!(CURRENT_BUILD_STEP, 7);
+    for (id, changes_state) in [
+        ("site.game.boards_declare", true),
+        ("site.game.scores_report", true),
+        ("site.game.rankings", false),
+    ] {
+        let command = find_command(id).unwrap_or_else(|| panic!("{id} is registered"));
+        assert!(
+            !matches!(command.action, CommandAction::NotImplemented { .. }),
+            "{id} is implemented in step 7"
+        );
+        assert_eq!(command.action.changes_state(), changes_state, "{id}");
+        assert!(!command.action.is_owner_only(), "{id}");
+    }
+    // Step 8 (the arena shooter end to end) adds no site command, so no later-step stub remains.
     assert!(
-        SITE_COMMANDS.iter().any(|command| matches!(
-            command.action,
-            CommandAction::NotImplemented { build_step: 7 }
-        )),
-        "a step-7 command stays registered as the scripts' later-step example"
+        !SITE_COMMANDS
+            .iter()
+            .any(|command| matches!(command.action, CommandAction::NotImplemented { .. })),
+        "no stub is left after step 7"
     );
 }

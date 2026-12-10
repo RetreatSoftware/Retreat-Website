@@ -3,13 +3,13 @@
 //! endpoint `POST /api/v1/commands` and `.cmds` scripts all dispatch by these ids.
 //!
 //! This module is pure: it parses a command line and says what the command does. `app::execute_command`
-//! performs it. Commands of later build steps are registered now as `NotImplemented` so scripts and
-//! agents get a clear error naming the step that brings them.
+//! performs it. Commands of later build steps are registered as `NotImplemented` so scripts and agents get
+//! a clear error naming the step that brings them (since step 7 none is left: step 8 adds no command).
 
 use serde::Serialize;
 
 /// The build step this repository is at (WEBSITE_SPEC.md section 12). Raised by the step that implements more.
-pub const CURRENT_BUILD_STEP: u8 = 6;
+pub const CURRENT_BUILD_STEP: u8 = 7;
 
 /// The id of the home page command; the header logo dispatches it.
 pub const HOME_COMMAND_ID: &str = "site.home.open";
@@ -53,6 +53,17 @@ pub const MARKET_LIST_COMMAND_ID: &str = "site.market.list";
 pub const MARKET_CANCEL_COMMAND_ID: &str = "site.market.cancel";
 pub const MARKET_BUY_COMMAND_ID: &str = "site.market.buy";
 pub const TRADES_COMMAND_ID: &str = "site.trades.open";
+
+/// Rankings command ids (build step 7). `boards_declare` and `scores_report` act as a game server with the
+/// game's server key; `rankings` reads a board's top N like the game page shows it.
+pub const BOARDS_DECLARE_COMMAND_ID: &str = "site.game.boards_declare";
+pub const SCORES_REPORT_COMMAND_ID: &str = "site.game.scores_report";
+pub const RANKINGS_COMMAND_ID: &str = "site.game.rankings";
+
+/// The game server rankings API (`Authorization: Bearer <server key>`): declare boards (`POST`), report a
+/// score (`POST`).
+pub const BOARDS_PATH: &str = "/api/v1/game/boards";
+pub const SCORES_PATH: &str = "/api/v1/game/scores";
 
 /// The marketplace page (`GET`, query `q`, `game`, `type`: `market_rules::parse_market_filter`) and the
 /// trade history page (`GET`, signed in).
@@ -178,6 +189,13 @@ pub enum CommandAction {
     BuyListing,
     /// Opens the signed-in account's trade history at `path` (`not_signed_in` otherwise).
     OpenTrades { path: &'static str },
+    /// As a game server: declares or updates boards (`rankings::declare_boards`, the same function as
+    /// `POST /api/v1/game/boards`; the request argument is that JSON body).
+    DeclareBoards,
+    /// As a game server: reports a player's score (`rankings::report_score`, `POST /api/v1/game/scores`).
+    ReportScore,
+    /// Reads a published game's board: its current top N (`rankings::load_board_ranking`).
+    ShowRankings,
     /// Registered for a later build step; executing it fails with `not_implemented`.
     NotImplemented { build_step: u8 },
 }
@@ -202,7 +220,9 @@ impl CommandAction {
             | CommandAction::ConsumeItem
             | CommandAction::ListItem
             | CommandAction::CancelListing
-            | CommandAction::BuyListing => true,
+            | CommandAction::BuyListing
+            | CommandAction::DeclareBoards
+            | CommandAction::ReportScore => true,
             // The ledger check only reads.
             CommandAction::OpenPage { .. }
             | CommandAction::CheckHealth
@@ -215,6 +235,7 @@ impl CommandAction {
             | CommandAction::CheckLedger
             | CommandAction::FilterMarket
             | CommandAction::OpenTrades { .. }
+            | CommandAction::ShowRankings
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -251,6 +272,9 @@ impl CommandAction {
             | CommandAction::CancelListing
             | CommandAction::BuyListing
             | CommandAction::OpenTrades { .. }
+            | CommandAction::DeclareBoards
+            | CommandAction::ReportScore
+            | CommandAction::ShowRankings
             | CommandAction::NotImplemented { .. } => false,
         }
     }
@@ -472,12 +496,23 @@ pub const SITE_COMMANDS: &[SiteCommand] = &[
         summary: "Open the trade history: your purchases and sales (signed in)",
         action: CommandAction::OpenTrades { path: TRADES_PATH },
     },
-    // Build step 7 (rankings, spec 5.2 `POST /game/scores`): registered now so the id is reserved.
     SiteCommand {
-        id: "site.game.scores_report",
+        id: BOARDS_DECLARE_COMMAND_ID,
         arguments: &["server_key", "request..."],
-        summary: "As a game server: report a player's score for a board",
-        action: CommandAction::NotImplemented { build_step: 7 },
+        summary: "As a game server: declare or update ranking boards; request is the JSON body of POST /api/v1/game/boards",
+        action: CommandAction::DeclareBoards,
+    },
+    SiteCommand {
+        id: SCORES_REPORT_COMMAND_ID,
+        arguments: &["server_key", "request..."],
+        summary: "As a game server: report a player's score for a board; request is the JSON body of POST /api/v1/game/scores",
+        action: CommandAction::ReportScore,
+    },
+    SiteCommand {
+        id: RANKINGS_COMMAND_ID,
+        arguments: &["slug", "board_key"],
+        summary: "Read a game's board: its current top entries (ranking_rules::RANKING_TOP_N; this ISO week in UTC for a weekly board) with display names",
+        action: CommandAction::ShowRankings,
     },
 ];
 

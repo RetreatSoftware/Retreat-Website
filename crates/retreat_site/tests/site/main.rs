@@ -10,6 +10,7 @@ mod games;
 mod items;
 mod market;
 mod pages;
+mod rankings;
 mod script_runner;
 mod support;
 mod wallet;

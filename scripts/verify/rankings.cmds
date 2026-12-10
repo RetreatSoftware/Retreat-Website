@@ -1,0 +1,110 @@
+# Rankings (build step 7). A game server (the arena's key) declares an all-time board (higher is better) and a
+# weekly board (lower is better, ISO weeks in UTC); three players sign up and press Play (play token ->
+# per-game player id); the game reports scores, including worse and equal ones that must not replace the
+# best; the game page shows each board's top N with display names. Refusals: undeclared board, another
+# game's player and board, out-of-bounds value, unknown player, a reused idempotency key, a schema version
+# not increased, a changed order, a revoked key. Nothing touches a balance.
+# PNGs: target/snapshots/rankings_empty.png, rankings.png.
+# Run: target/debug/retreat_site run-script scripts/verify/rankings.cmds
+#
+# The owner seeds the games and creates the arena's and the crawler's server keys.
+site.owner.games_seed
+site.owner.server_key_create arena
+remember key created.server_key
+site.owner.server_key_create dungeon-crawler
+remember crawler_key created.server_key
+# Three players sign up and press Play; the arena's server learns their per-game player ids.
+site.account.signup ada@example.com Ada long-password-1
+site.game.play arena
+remember token_ada play_token
+site.game.verify_token ${key} ${token_ada}
+remember ada player_id
+site.account.logout
+site.account.signup bob@example.com Bob_Runner long-password-1
+site.game.play arena
+remember token_bob play_token
+site.game.verify_token ${key} ${token_bob}
+remember bob player_id
+site.account.logout
+site.account.signup cyd@example.com Cyd long-password-1
+site.game.play arena
+remember token_cyd play_token
+site.game.verify_token ${key} ${token_cyd}
+remember cyd player_id
+# The arena declares its boards.
+site.game.boards_declare ${key} {"schema_version": 1, "boards": [{"board_key": "best_score", "name": "Best score", "order": "higher_is_better", "scope": "all_time", "min_value": 0, "max_value": 1000000}, {"board_key": "fastest_run", "name": "Fastest run (ms)", "order": "lower_is_better", "scope": "weekly", "min_value": 1, "max_value": 3600000}]}
+expect_text "inserted":2
+# The same declaration again changes nothing; a change at the same version, or a new order, is refused.
+site.game.boards_declare ${key} {"schema_version": 1, "boards": [{"board_key": "best_score", "name": "Best score", "order": "higher_is_better", "scope": "all_time", "min_value": 0, "max_value": 1000000}]}
+expect_text "unchanged":1
+site.game.boards_declare ${key} {"schema_version": 1, "boards": [{"board_key": "best_score", "name": "Top score", "order": "higher_is_better", "scope": "all_time", "min_value": 0, "max_value": 1000000}]}
+expect_error schema_version_not_increased
+site.game.boards_declare ${key} {"schema_version": 2, "boards": [{"board_key": "best_score", "name": "Best score", "order": "lower_is_better", "scope": "all_time", "min_value": 0, "max_value": 1000000}]}
+expect_error board_definition_fixed
+# Both boards are empty: the game page shows them with a short empty state.
+site.game.open arena
+expect_status 200
+expect_text aria-label="Rankings"
+expect_text data-board="best_score"
+expect_text data-board="fastest_run"
+expect_text data-board-empty
+snapshot rankings_empty 1000
+# Scores. Ada's worse and equal reports keep her best value; Cyd's better report replaces hers.
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 12500, "idempotency_key": "match-1"}
+expect_text "improved":true
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 4000, "idempotency_key": "match-2"}
+expect_text "improved":false
+expect_text "best_value":12500
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 12500, "idempotency_key": "match-3"}
+expect_text "improved":false
+site.game.scores_report ${key} {"player_id": "${bob}", "board_key": "best_score", "value": 9800, "idempotency_key": "match-4"}
+site.game.scores_report ${key} {"player_id": "${cyd}", "board_key": "best_score", "value": 7000, "idempotency_key": "match-5"}
+site.game.scores_report ${key} {"player_id": "${cyd}", "board_key": "best_score", "value": 15250, "idempotency_key": "match-6"}
+expect_text "best_value":15250
+# The weekly board: lower is better; the period is this ISO week.
+site.game.scores_report ${key} {"player_id": "${bob}", "board_key": "fastest_run", "value": 58500, "idempotency_key": "run-1"}
+expect_text "period":"20
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "fastest_run", "value": 61000, "idempotency_key": "run-2"}
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "fastest_run", "value": 75000, "idempotency_key": "run-3"}
+expect_text "best_value":61000
+# A retry answers the first result; the same key for another report is refused.
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 4000, "idempotency_key": "match-2"}
+expect_text "replayed":true
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 99999, "idempotency_key": "match-2"}
+expect_error idempotency_key_reused
+# Refusals: an undeclared board, a value out of bounds, a player the game never verified, and the
+# crawler's key naming the arena's player or the arena's board.
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "most_kills", "value": 3, "idempotency_key": "bad-1"}
+expect_error board_not_declared
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 1000001, "idempotency_key": "bad-2"}
+expect_error score_out_of_bounds
+site.game.scores_report ${key} {"player_id": "p_abababababababababababababababab", "board_key": "best_score", "value": 3, "idempotency_key": "bad-3"}
+expect_error player_unknown
+site.game.scores_report ${crawler_key} {"player_id": "${ada}", "board_key": "best_score", "value": 3, "idempotency_key": "bad-4"}
+expect_error player_unknown
+site.game.play dungeon-crawler
+remember token_crawl play_token
+site.game.verify_token ${crawler_key} ${token_crawl}
+remember cyd_crawl player_id
+site.game.scores_report ${crawler_key} {"player_id": "${cyd_crawl}", "board_key": "best_score", "value": 3, "idempotency_key": "bad-5"}
+expect_error board_not_declared
+# The read command: the board's top N with display names only.
+site.game.rankings arena best_score
+expect_text "display_name":"Cyd"
+expect_text "value":15250
+# The game page ranks both boards.
+site.game.open arena
+expect_status 200
+expect_text >Cyd<
+expect_text >Bob_Runner<
+expect_text 15,250
+expect_text 58,500
+expect_text This week, since Mon
+snapshot rankings 1000
+# A revoked key is refused.
+site.owner.server_key_revoke arena
+site.game.scores_report ${key} {"player_id": "${ada}", "board_key": "best_score", "value": 1, "idempotency_key": "late-1"}
+expect_error server_key_revoked
+# No ranking call touched a balance: the ledger is still empty.
+site.owner.ledger_check
+expect_text "total_supply":0

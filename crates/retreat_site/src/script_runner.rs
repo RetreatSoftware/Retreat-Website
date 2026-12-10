@@ -309,7 +309,10 @@ pub async fn run_script(
                     | CommandOutcome::PlayerItems { .. }
                     | CommandOutcome::Listed { .. }
                     | CommandOutcome::ListingCancelled { .. }
-                    | CommandOutcome::Purchased { .. } => CurrentPage {
+                    | CommandOutcome::Purchased { .. }
+                    | CommandOutcome::BoardsDeclared { .. }
+                    | CommandOutcome::ScoreReported { .. }
+                    | CommandOutcome::Rankings { .. } => CurrentPage {
                         path: "/api/v1/commands".to_string(),
                         status,
                         body,

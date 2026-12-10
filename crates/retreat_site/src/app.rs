@@ -70,13 +70,13 @@ use crate::accounts::{
 };
 use crate::catalog_rules::{all_tags, apply_catalog_filter, parse_catalog_filter};
 use crate::commands::{
-    BUY_LISTING_ROUTE, CANCEL_LISTING_ROUTE, CATALOG_PATH, CommandAction, CommandError,
-    ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED, FAUCET_COMMAND_ID, GAME_PAGE_ROUTE,
+    BOARDS_PATH, BUY_LISTING_ROUTE, CANCEL_LISTING_ROUTE, CATALOG_PATH, CommandAction,
+    CommandError, ERROR_HEALTH_FAILED, ERROR_NOT_IMPLEMENTED, FAUCET_COMMAND_ID, GAME_PAGE_ROUTE,
     GAME_PLAY_ROUTE, HOME_COMMAND_ID, INVENTORY_COMMAND_ID, ITEM_TYPES_PATH, ITEMS_CONSUME_PATH,
     ITEMS_GRANT_PATH, ITEMS_PATH, LIST_ITEM_ROUTE, LOGIN_COMMAND_ID, LOGIN_PAGE_COMMAND_ID,
-    LOGOUT_COMMAND_ID, MARKET_COMMAND_ID, MARKET_PATH, SIGNUP_COMMAND_ID, SIGNUP_PAGE_COMMAND_ID,
-    TRADES_COMMAND_ID, VERIFY_TOKEN_PATH, WALLET_COMMAND_ID, form_path_of, game_page_path,
-    game_play_path, not_implemented_error, page_path_of, parse_command_line,
+    LOGOUT_COMMAND_ID, MARKET_COMMAND_ID, MARKET_PATH, SCORES_PATH, SIGNUP_COMMAND_ID,
+    SIGNUP_PAGE_COMMAND_ID, TRADES_COMMAND_ID, VERIFY_TOKEN_PATH, WALLET_COMMAND_ID, form_path_of,
+    game_page_path, game_play_path, not_implemented_error, page_path_of, parse_command_line,
 };
 use crate::config::SiteConfig;
 use crate::csrf::{CsrfToken, check_csrf, ensure_csrf_cookie};
@@ -126,6 +126,14 @@ use crate::owner_commands::owner_only_error;
 use crate::pages::{
     LogInFormState, SignUpFormState, render_error_page, render_home_page, render_login_page,
     render_not_found_page, render_signup_page,
+};
+use crate::ranking_rules::{
+    ERROR_BOARD_DEFINITION_FIXED, ERROR_BOARD_NOT_DECLARED, ERROR_INVALID_BOARD_REQUEST,
+    ERROR_SCORE_OUT_OF_BOUNDS,
+};
+use crate::rankings::{
+    BoardRanking, BoardsDeclared, DeclareBoardsRequest, ReportScoreRequest, ReportedScore,
+    declare_boards, load_board_ranking, load_game_rankings, report_score,
 };
 use crate::rate_limit::{AccountRateLimits, GameRateLimits};
 use crate::session_tokens::{
@@ -188,6 +196,8 @@ pub fn router(state: AppState) -> Router {
         .route(ITEMS_GRANT_PATH, post(items_grant_api))
         .route(ITEMS_CONSUME_PATH, post(items_consume_api))
         .route(ITEMS_PATH, get(items_list_api))
+        .route(BOARDS_PATH, post(boards_api))
+        .route(SCORES_PATH, post(scores_api))
         .route("/builds/{*path}", get(build_file))
         .route(VERIFY_TOKEN_PATH, post(verify_token_api))
         .route("/health", get(health))
@@ -293,8 +303,12 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_IDEMPOTENCY_KEY_REUSED
         | ERROR_LISTING_SOLD
         | ERROR_LISTING_CANCELLED
-        | ERROR_INSUFFICIENT_BALANCE => StatusCode::CONFLICT,
-        ERROR_ITEM_TYPE_NOT_DECLARED | ERROR_ITEM_NOT_TRADABLE => StatusCode::UNPROCESSABLE_ENTITY,
+        | ERROR_INSUFFICIENT_BALANCE
+        | ERROR_BOARD_DEFINITION_FIXED => StatusCode::CONFLICT,
+        ERROR_ITEM_TYPE_NOT_DECLARED
+        | ERROR_ITEM_NOT_TRADABLE
+        | ERROR_BOARD_NOT_DECLARED
+        | ERROR_SCORE_OUT_OF_BOUNDS => StatusCode::UNPROCESSABLE_ENTITY,
         ERROR_LEDGER_INCONSISTENT => StatusCode::INTERNAL_SERVER_ERROR,
         ERROR_TOKEN_EXPIRED => StatusCode::GONE,
         ERROR_TOO_MANY_ATTEMPTS => StatusCode::TOO_MANY_REQUESTS,
@@ -306,7 +320,8 @@ pub fn status_of_error(code: &str) -> StatusCode {
         | ERROR_INVALID_ITEM_REQUEST
         | ERROR_INVALID_PRICE
         | ERROR_INVALID_MARKET_REQUEST
-        | ERROR_INVALID_MARKET_FILTER => StatusCode::BAD_REQUEST,
+        | ERROR_INVALID_MARKET_FILTER
+        | ERROR_INVALID_BOARD_REQUEST => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -424,11 +439,13 @@ async fn load_game_page(
         Some(GAME_PAGE_LISTING_LIMIT as i64),
     )
     .await?;
+    let rankings = load_game_rankings(&state.pool, game.id).await?;
     let (viewer, viewer_account) = load_viewer_with_id(state, context).await?;
     Ok(render_game_page(
         &state.config,
         &viewer,
         &game,
+        &rankings,
         &item_types,
         &GameListings {
             listings,
@@ -908,6 +925,44 @@ async fn items_consume_api(
     game_api_response(result)
 }
 
+/// Parses the JSON body of a rankings API call; `usage` is the body shape the message shows.
+pub fn parse_board_request<T: serde::de::DeserializeOwned>(
+    body: &str,
+    usage: &str,
+) -> Result<T, CommandError> {
+    serde_json::from_str(body).map_err(|error| CommandError {
+        code: ERROR_INVALID_BOARD_REQUEST,
+        message: format!("the body must be JSON {usage}: {error}"),
+    })
+}
+
+pub const BOARDS_USAGE: &str = "{\"schema_version\": 1, \"boards\": [{\"board_key\": \"best_score\", \"name\": \"Best score\", \"order\": \"higher_is_better\", \"scope\": \"all_time\", \"min_value\": 0, \"max_value\": 1000000}]}";
+pub const SCORES_USAGE: &str = "{\"player_id\": \"p_...\", \"board_key\": \"best_score\", \"value\": 1200, \"idempotency_key\": \"...\"}";
+
+async fn boards_api(State(state): State<AppState>, headers: HeaderMap, body: String) -> Response {
+    let result = match parse_board_request::<DeclareBoardsRequest>(&body, BOARDS_USAGE) {
+        Ok(request) => declare_boards(&state.pool, server_key_of(&headers), &request).await,
+        Err(error) => Err(error),
+    };
+    game_api_response(result)
+}
+
+async fn scores_api(State(state): State<AppState>, headers: HeaderMap, body: String) -> Response {
+    let result = match parse_board_request::<ReportScoreRequest>(&body, SCORES_USAGE) {
+        Ok(request) => {
+            report_score(
+                &state.pool,
+                &state.game_limits,
+                server_key_of(&headers),
+                &request,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    game_api_response(result)
+}
+
 /// Query of `GET /api/v1/game/items`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ItemsQuery {
@@ -1316,6 +1371,12 @@ pub enum CommandOutcome {
     ListingCancelled { cancelled: CancelledListing },
     /// `site.market.buy`: the trade (`replayed` when this buyer had bought it already).
     Purchased { purchase: Purchase },
+    /// `site.game.boards_declare`: the same answer as `POST /api/v1/game/boards`.
+    BoardsDeclared { declared: BoardsDeclared },
+    /// `site.game.scores_report`: the same answer as `POST /api/v1/game/scores`.
+    ScoreReported { reported: ReportedScore },
+    /// `site.game.rankings`: one board's current top N, as the game page shows it.
+    Rankings { ranking: BoardRanking },
 }
 
 /// A command's outcome plus the cookies it sets (session cookie after sign-in, cleared after sign-out).
@@ -1571,6 +1632,33 @@ pub async fn execute_command(
             require_account(state, context).await?;
             Ok(CommandResult::without_cookies(CommandOutcome::Page {
                 path: path.to_string(),
+            }))
+        }
+        CommandAction::DeclareBoards => {
+            let request = parse_board_request(&arguments[1], BOARDS_USAGE)?;
+            let declared = declare_boards(&state.pool, Some(&arguments[0]), &request).await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::BoardsDeclared { declared },
+            ))
+        }
+        CommandAction::ReportScore => {
+            let request = parse_board_request(&arguments[1], SCORES_USAGE)?;
+            let reported = report_score(
+                &state.pool,
+                &state.game_limits,
+                Some(&arguments[0]),
+                &request,
+            )
+            .await?;
+            Ok(CommandResult::without_cookies(
+                CommandOutcome::ScoreReported { reported },
+            ))
+        }
+        CommandAction::ShowRankings => {
+            let game = published_game(&state.pool, &arguments[0]).await?;
+            let ranking = load_board_ranking(&state.pool, game.id, &arguments[1]).await?;
+            Ok(CommandResult::without_cookies(CommandOutcome::Rankings {
+                ranking,
             }))
         }
         CommandAction::SeedGames

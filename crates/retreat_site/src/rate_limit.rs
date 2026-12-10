@@ -1,5 +1,5 @@
 //! Rate limits on sign-up and sign-in (WEBSITE_SPEC.md section 9: per account and per IP) and on game
-//! server calls (per server key). Pure: the
+//! server calls (per server key, per game). Pure: the
 //! caller passes the time in seconds, so tests drive the clock.
 //!
 //! Each limit is a fixed window per key: at most `max_events` events in `window_secs`; the window starts
@@ -49,6 +49,13 @@ pub const VERIFY_PER_KEY: RateLimit = RateLimit {
 /// Item grants per game (build step 5; keyed by game id, so a key rotation does not reset it). A game grants
 /// on drops and rewards; 600 a minute stops a runaway or abusive server from flooding the item table.
 pub const GRANT_PER_GAME: RateLimit = RateLimit {
+    max_events: 600,
+    window_secs: 60,
+};
+
+/// Score reports per game (build step 7; keyed by game id like grants). A game reports at the end of a
+/// match or run; 600 a minute stops a runaway or abusive server from flooding the report history.
+pub const SCORE_PER_GAME: RateLimit = RateLimit {
     max_events: 600,
     window_secs: 60,
 };
@@ -147,6 +154,7 @@ pub struct GameRateLimits {
     started: Instant,
     pub verify_per_key: Mutex<RateLimiter>,
     pub grant_per_game: Mutex<RateLimiter>,
+    pub score_per_game: Mutex<RateLimiter>,
 }
 
 impl GameRateLimits {
@@ -160,6 +168,15 @@ impl GameRateLimits {
             started: Instant::now(),
             verify_per_key: Mutex::new(RateLimiter::new(verify_per_key)),
             grant_per_game: Mutex::new(RateLimiter::new(grant_per_game)),
+            score_per_game: Mutex::new(RateLimiter::new(SCORE_PER_GAME)),
+        }
+    }
+
+    /// Another score-report limit than `SCORE_PER_GAME` (tests reach it without hundreds of calls).
+    pub fn with_score_per_game(self, limit: RateLimit) -> Self {
+        Self {
+            score_per_game: Mutex::new(RateLimiter::new(limit)),
+            ..self
         }
     }
 

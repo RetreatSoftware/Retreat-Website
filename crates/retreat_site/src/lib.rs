@@ -27,6 +27,9 @@
 //! - Marketplace (step 6): pure `market_rules` (listing state machine, prices, list/cancel/purchase rules,
 //!   filter, trade keys and ledger reasons, refusal codes); against PostgreSQL `market` (list, cancel, buy
 //!   in one transaction, open listings, trade history); the pages in `market_pages`.
+//! - Rankings (step 7): pure `ranking_rules` (board shape, schema-version rule, bounds, best value per sort
+//!   order, ISO weeks in UTC, top-N ordering and ties, refusal codes); against PostgreSQL `rankings`
+//!   (declare boards, report scores, a game's top N); shown on the game page (`game_pages`).
 
 pub mod account_rules;
 pub mod accounts;
@@ -57,6 +60,8 @@ pub mod password_hashing;
 pub mod platform_secrets;
 pub mod play_tokens;
 pub mod player_ids;
+pub mod ranking_rules;
+pub mod rankings;
 pub mod rate_limit;
 pub mod script_runner;
 pub mod server_keys;

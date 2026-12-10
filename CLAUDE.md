@@ -15,7 +15,9 @@ sessions) is done (2026-12-09): sign up, sign in, sign out with email and passwo
 sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, Play with a play token, verify-token
 API) is done (2026-12-09). Build step 4 (ledger and wallet with the test faucet, integrity check) is done
 (2026-12-09). Build step 5 (item types, grant/consume API, inventory) is done (2026-12-09). Build step 6
-(marketplace: list, cancel, buy, trade history) is done (2026-12-09); `CURRENT_BUILD_STEP` is 6. Next is step 7 (rankings). Do not
+(marketplace: list, cancel, buy, trade history) is done (2026-12-09). Build step 7 (rankings: board declaration,
+score reports, top N on the game page) is done (2026-12-10); `CURRENT_BUILD_STEP` is 7. Next is step 8 (the arena
+shooter end to end). Do not
 implement beyond what is explicitly requested; each later build step is its own session. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
@@ -291,7 +293,8 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   `site.game.items_list <server_key> <player_id>` run the same functions as the HTTP API, for scripts. A last
   argument name ending in `...` (`commands::REST_ARGUMENT_SUFFIX`) takes the rest of the line, spaces included, so
   the JSON body is passed as is. `home.cmds` and the script-runner tests used `site.market.open` (step 6) as
-  their example of a later-step stub (since step 6: `site.game.scores_report`, step 7).
+  their example of a later-step stub (since step 6: `site.game.scores_report`, step 7; since step 7 no stub is
+  left, see the step 7 decisions).
   `scripts/verify/inventory.cmds` covers the whole flow and its refusals.
 - **No new dependencies.**
 
@@ -341,6 +344,61 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   ledger check after each) are in `tests/site/market.rs`.
 - **No new dependencies.**
 
+## Decisions (agent, build step 7, 2026-12-10)
+
+- **Schema** (migration `20261209000007_rankings.sql`): `board` (PK `game_id, board_key`; `name`, `sort_order`
+  higher_is_better/lower_is_better, `scope` all_time/weekly, inclusive `min_value`/`max_value` within +-10^15,
+  `schema_version`), `score` (the spec entity plus `period`; PK `game_id, board_key, period, account_id`: one best
+  value per account, board and period; FK `(game_id, board_key)` -> `board`, so a game can never report to another
+  game's board), `score_report` (every report with value, best after it, `improved`, `idempotency_key`; unique per
+  `(game_id, idempotency_key)`; append-only by triggers). Trigger `board_definition_fixed` refuses an order or scope
+  change in the database too. Scores are not economic: no ledger table is touched (tested).
+- **Board declaration is its own endpoint, same pattern as item types** (not folded into
+  `POST /game/item-types`): `POST /api/v1/game/boards` `{"schema_version", "boards": [{"board_key", "name",
+  "order", "scope", "min_value", "max_value"}]}` answers `{"schema_version", "inserted", "updated", "unchanged"}`.
+  Rule (`ranking_rules::plan_board_declaration`): new board inserted; a known board changes (name, bounds) only with
+  a higher `schema_version`; the same version with the same content is a retry (unchanged); anything else
+  `schema_version_not_increased`. **Order and scope never change** (`board_definition_fixed`, 409): the stored best
+  values were chosen by them; a game declares a new `board_key` instead. All or nothing, game row locked, boards
+  never deleted. Keys like type keys (`^[a-z][a-z0-9_]*$` <= 40), names 1-60, 1-50 boards per call. New bounds
+  apply to new reports only; stored best values stay.
+- **`POST /api/v1/game/scores`** `{"player_id", "board_key", "value", "idempotency_key"}` answers `{"board_key",
+  "player_id", "value", "period", "best_value", "improved", "replayed"}`. Checks: server key; player id shape and
+  `game_player` (`player_unknown`, so never a player the game did not verify); board declared by this game
+  (`board_not_declared` 422); value an integer within the board's bounds (`score_out_of_bounds` 422). The platform
+  bounds values but does not judge cheating.
+- **Best value** (`SortOrder::is_better`): strictly better replaces (and its `reported_at`); worse **and equal**
+  reports change nothing, so the earlier report keeps its place. Write: insert the `score` row `ON CONFLICT DO
+  NOTHING` (two first reports at once: one inserts, the other waits), else lock it `FOR UPDATE` and compare.
+- **Week:** ISO 8601 week in UTC (Monday 00:00 to Monday 00:00; week 1 holds the year's first Thursday), stored as
+  `period` `YYYY-Www` (all-time boards: `all`). Decided by the **database clock** (`now()`), computed by the pure
+  `ranking_rules::IsoWeek`. Past weeks stay stored and are not shown; the page shows the current week only.
+- **Idempotency:** the `score_report` row is inserted in the same transaction `ON CONFLICT DO NOTHING`. A retry
+  (same key, board, player and value) answers the first result with `replayed: true`, even after the bounds or the
+  week changed; the same key for another report is `idempotency_key_reused` (409). Two reports with one key at once:
+  one writes, the other rolls back and replays (tested).
+- **Rate limit:** `SCORE_PER_GAME` 600 reports per minute per game id (in memory like the others; a key rotation
+  does not reset it). Declarations are not limited.
+- **Refusals:** `invalid_board_request` 400 (body, shapes, bad order/scope/bounds, bad player id or idempotency
+  key), `board_not_declared` 422, `score_out_of_bounds` 422, `board_definition_fixed` 409, plus the shared
+  `schema_version_not_increased`, `idempotency_key_reused` 409, `player_unknown` 404, `too_many_attempts` 429,
+  `server_key_*` 401.
+- **Game page:** a "Rankings" section (before tradable items) with one card per declared board (by name, then key):
+  top `RANKING_TOP_N` = 10 with rank, display name and value (thousands separators; a plain integer, units are the
+  game's and belong in the board name, e.g. "Fastest run (ms)"). Never account ids or emails. **Ties:** standard
+  competition ranking (equal values share a rank: 1, 1, 3), listed by earlier report, then account id. Weekly cards
+  say "This week, since Mon 7 Dec 2026 (UTC)". **Empty boards are shown** with "No scores yet" (so players see what
+  they can compete on); a game without boards has no section.
+- **Commands:** `site.game.boards_declare <server_key> <request...>` and `site.game.scores_report <server_key>
+  <request...>` (state-changing, CSRF) run the same functions as the HTTP API; `site.game.rankings <slug>
+  <board_key>` (read) answers the board's top N as the page shows it. **No later-step stub remains** (step 8 adds no
+  site command); the `NotImplemented` mechanism stays for future steps. `home.cmds` and the script-runner tests now
+  use a refused command (`site.account.whoami` signed out, `not_signed_in`) as their error example.
+- **Scripts:** `scripts/verify/rankings.cmds` (two boards, three players, worse/equal/better reports, the weekly
+  period, retries, every refusal, `rankings_empty.png` and `rankings.png`). Integration tests in
+  `tests/site/rankings.rs` (they reuse the step-5 helpers of `tests/site/items.rs`, made `pub(crate)`).
+- **No new dependencies.**
+
 ## Decisions (approved by the user, 2026-12-09)
 
 - **Stack: a Rust service plus PostgreSQL**, server-rendered pages with minimal JavaScript, one managed host.
@@ -366,6 +424,6 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 ## Still open (the user must decide before they are needed)
 
 - Final logo (a placeholder text wordmark "RETREAT" is used until then).
-- Currency model for step 7 (see above).
+- Currency model (D1, see above).
 - Moderation and highlighting policy, tradability rules beyond the game's own flag, monetization and developer
   revenue share.

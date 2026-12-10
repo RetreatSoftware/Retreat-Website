@@ -2,8 +2,8 @@
 //! token-styled classes only. Links and forms carry `data-command` (and `data-command-args` when the
 //! command takes arguments), and their href or action comes from the command registry's paths.
 //!
-//! The game page shows the game's tradable item types (build step 5) and its open listings (build step 6)
-//! when it has any. Left out on purpose (build step 7, no placeholder): rankings.
+//! The game page shows the game's rankings (build step 7: every declared board, an empty board with a short
+//! empty state), tradable item types (build step 5) and open listings (build step 6) when it has any.
 
 use crate::catalog_rules::{CatalogEntry, CatalogFilter, CatalogSort};
 use crate::commands::{
@@ -22,6 +22,8 @@ use crate::market::MarketListing;
 use crate::market_pages::render_listing_card;
 use crate::market_rules::MarketFilter;
 use crate::play_tokens::PLAY_TOKEN_LIFETIME_SECS;
+use crate::ranking_rules::{BoardScope, RANKING_TOP_N, SortOrder, format_score};
+use crate::rankings::BoardRanking;
 
 /// What the catalog page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +251,57 @@ fn render_item_types(item_types: &[TradableItemType]) -> String {
     )
 }
 
+/// The game's rankings (spec sections 4, 8): one card per declared board with its top N (display names
+/// only); an empty board shows "No scores yet". Nothing when the game declared no board.
+fn render_rankings(rankings: &[BoardRanking]) -> String {
+    if rankings.is_empty() {
+        return String::new();
+    }
+    let cards: String = rankings.iter().map(render_board_card).collect();
+    format!(
+        "<section class=\"game-rankings\" aria-label=\"Rankings\"><h2 class=\"section-title\">Rankings</h2>         <p class=\"game-item-types__text\">The top {RANKING_TOP_N} players of each board, by their best score.          Weekly boards start again every Monday at 00:00 UTC.</p>         <div class=\"board-grid\">{cards}</div></section>"
+    )
+}
+
+fn render_board_card(ranking: &BoardRanking) -> String {
+    let scope = match (BoardScope::parse(&ranking.scope), &ranking.week_start) {
+        (Some(BoardScope::Weekly), Some(monday)) => {
+            format!("This week, since {} (UTC)", escape_html(monday))
+        }
+        (Some(BoardScope::Weekly), None) => "This week (UTC)".to_string(),
+        _ => "All time".to_string(),
+    };
+    let order = match SortOrder::parse(&ranking.order) {
+        Some(SortOrder::LowerIsBetter) => "Lowest first",
+        _ => "Highest first",
+    };
+    let body = if ranking.entries.is_empty() {
+        "<p class=\"board-card__empty\" data-board-empty>No scores yet. Play to set the first one.</p>".to_string()
+    } else {
+        let rows: String = ranking
+            .entries
+            .iter()
+            .map(|entry| {
+                format!(
+                    "<tr class=\"ranking-table__row\" data-rank=\"{rank}\">                     <td class=\"ranking-table__cell ranking-table__cell--rank\">{rank}</td>                     <td class=\"ranking-table__cell ranking-table__cell--player\">{name}</td>                     <td class=\"ranking-table__cell ranking-table__cell--value\">{value}</td></tr>",
+                    rank = entry.rank,
+                    name = escape_html(&entry.display_name),
+                    value = format_score(entry.value),
+                )
+            })
+            .collect();
+        format!(
+            "<table class=\"ranking-table\"><thead><tr>             <th class=\"ranking-table__head ranking-table__head--rank\" scope=\"col\">#</th>             <th class=\"ranking-table__head\" scope=\"col\">Player</th>             <th class=\"ranking-table__head ranking-table__head--value\" scope=\"col\">Score</th>             </tr></thead><tbody>{rows}</tbody></table>"
+        )
+    };
+    format!(
+        "<article class=\"board-card\" data-board=\"{key}\" data-board-period=\"{period}\">         <h3 class=\"board-card__title\">{name}</h3>         <p class=\"board-card__meta\">{scope} · {order}</p>{body}</article>",
+        key = escape_html(&ranking.board_key),
+        period = escape_html(&ranking.period),
+        name = escape_html(&ranking.name),
+    )
+}
+
 /// What the game page shows of the marketplace: the game's newest open listings
 /// (at most `market_rules::GAME_PAGE_LISTING_LIMIT`) and who is looking (own listings get Cancel).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -286,11 +339,13 @@ fn render_open_listings(
     )
 }
 
-/// A published game's page: title, tags, media, description, tradable item types, open listings and Play.
+/// A published game's page: title, tags, media, description, rankings, tradable item types, open listings
+/// and Play.
 pub fn render_game_page(
     config: &SiteConfig,
     viewer: &PageViewer,
     game: &PublishedGame,
+    rankings: &[BoardRanking],
     item_types: &[TradableItemType],
     listings: &GameListings,
 ) -> String {
@@ -298,13 +353,14 @@ pub fn render_game_page(
         "<p class=\"breadcrumb\"><a href=\"{CATALOG_PATH}\" data-command=\"{CATALOG_COMMAND_ID}\">Games</a></p>\n\
          <h1 class=\"page-title\" data-game-slug=\"{slug}\">{title}</h1>\n{tags}\n\
          <div class=\"game-layout\"><div class=\"game-layout__main\">{media}\
-         <section class=\"game-description\" aria-label=\"About\">{description}</section>{item_types}{listings}</div>\
+         <section class=\"game-description\" aria-label=\"About\">{description}</section>{rankings}{item_types}{listings}</div>\
          {play}</div>",
         slug = escape_html(&game.slug),
         title = escape_html(&game.title),
         tags = render_tag_chips(&game.tags),
         media = render_media(game),
         description = render_description(&game.description),
+        rankings = render_rankings(rankings),
         item_types = render_item_types(item_types),
         listings = render_open_listings(config, viewer, game, listings),
         play = render_play_panel(viewer, game),

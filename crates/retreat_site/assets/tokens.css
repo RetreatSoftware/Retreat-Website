@@ -38,6 +38,8 @@
   --ratio-media: 16 / 9;
   /* Wallet (build step 4) */
   --size-faucet-panel-width: 320px;
+  /* Rankings (build step 7) */
+  --size-rank-column: 40px;
 
   /* Typography: one system sans-serif stack, no font download */
   --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

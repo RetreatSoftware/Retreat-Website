@@ -29,15 +29,16 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-struct Site {
+/// Shared with `rankings.rs` (one binary, one set of helpers).
+pub(crate) struct Site {
     _postgres: ThrowawayPostgres,
-    pool: PgPool,
-    state: AppState,
-    router: Router,
+    pub(crate) pool: PgPool,
+    pub(crate) state: AppState,
+    pub(crate) router: Router,
 }
 
 /// A site with the seed game list loaded; `game_limits` replaces the game rate limits when given.
-async fn start_site(game_limits: Option<GameRateLimits>) -> Site {
+pub(crate) async fn start_site(game_limits: Option<GameRateLimits>) -> Site {
     let postgres = tokio::task::spawn_blocking(ThrowawayPostgres::start)
         .await
         .unwrap()
@@ -59,7 +60,7 @@ async fn start_site(game_limits: Option<GameRateLimits>) -> Site {
     }
 }
 
-async fn new_server_key(site: &Site, slug: &str) -> String {
+pub(crate) async fn new_server_key(site: &Site, slug: &str) -> String {
     let outcome =
         execute_owner_command(&site.state, &format!("site.owner.server_key_create {slug}"))
             .await
@@ -70,17 +71,17 @@ async fn new_server_key(site: &Site, slug: &str) -> String {
         .to_string()
 }
 
-struct Answer {
-    status: StatusCode,
-    body: String,
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) body: String,
 }
 
 impl Answer {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("not JSON: {}", self.body))
     }
 
-    fn error_code(&self) -> String {
+    pub(crate) fn error_code(&self) -> String {
         self.json()["error"]["code"]
             .as_str()
             .unwrap_or_else(|| panic!("no error: {}", self.body))
@@ -128,7 +129,7 @@ async fn send(
 }
 
 /// A game server call with `key` as `Authorization: Bearer`.
-async fn game_call(
+pub(crate) async fn game_call(
     router: &Router,
     method: Method,
     path: &str,
@@ -187,12 +188,12 @@ async fn player_items(router: &Router, key: &str, player: &str) -> Answer {
 
 /// One browser with its own cookies.
 #[derive(Default)]
-struct Browser {
+pub(crate) struct Browser {
     cookies: BTreeMap<String, String>,
 }
 
 impl Browser {
-    async fn get(&mut self, router: &Router, path: &str) -> Answer {
+    pub(crate) async fn get(&mut self, router: &Router, path: &str) -> Answer {
         send(
             router,
             Method::GET,
@@ -204,7 +205,7 @@ impl Browser {
         .await
     }
 
-    async fn command(&mut self, router: &Router, line: &str) -> Answer {
+    pub(crate) async fn command(&mut self, router: &Router, line: &str) -> Answer {
         if !self.cookies.contains_key(CSRF_COOKIE) {
             self.get(router, "/api/v1/session").await;
         }
@@ -223,7 +224,7 @@ impl Browser {
 
     /// Signs up, presses Play on `slug`, and has the game server verify the token: the player id the game
     /// knows this account by.
-    async fn sign_up_and_play(
+    pub(crate) async fn sign_up_and_play(
         &mut self,
         site: &Site,
         email: &str,
@@ -240,7 +241,7 @@ impl Browser {
         self.play(site, slug, key).await
     }
 
-    async fn play(&mut self, site: &Site, slug: &str, key: &str) -> String {
+    pub(crate) async fn play(&mut self, site: &Site, slug: &str, key: &str) -> String {
         let played = self
             .command(&site.router, &format!("site.game.play {slug}"))
             .await;
@@ -268,7 +269,7 @@ fn arena_types(version: i64) -> Value {
     })
 }
 
-async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+pub(crate) async fn count(pool: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 

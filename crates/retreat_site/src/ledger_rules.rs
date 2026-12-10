@@ -102,7 +102,12 @@ pub fn balance_of(deltas: impl IntoIterator<Item = i64>) -> Option<i64> {
 
 /// `1,000 RET`: an amount in whole units with thousands separators and the currency name.
 pub fn format_amount(amount: i64, currency: &str) -> String {
-    let digits = amount.unsigned_abs().to_string();
+    format!("{} {currency}", group_thousands(amount))
+}
+
+/// `-1,234,567`: an integer with thousands separators (amounts here, scores in `ranking_rules`).
+pub fn group_thousands(number: i64) -> String {
+    let digits = number.unsigned_abs().to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
@@ -110,8 +115,8 @@ pub fn format_amount(amount: i64, currency: &str) -> String {
         }
         grouped.push(digit);
     }
-    let sign = if amount < 0 { "-" } else { "" };
-    format!("{sign}{grouped} {currency}")
+    let sign = if number < 0 { "-" } else { "" };
+    format!("{sign}{grouped}")
 }
 
 /// `+1,000 RET` / `-250 RET`: a ledger delta.

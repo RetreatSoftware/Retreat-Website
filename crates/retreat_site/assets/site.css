@@ -753,3 +753,74 @@ a:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
+
+/* Rankings (build step 7): one card per board on the game page, a ranking table, an empty state. */
+.game-rankings {
+  margin: var(--space-4) 0 0;
+}
+
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-card-min-width), var(--size-grid-fraction)));
+  gap: var(--space-3);
+}
+
+.board-card {
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: var(--size-border) solid var(--color-border);
+  border-radius: var(--size-radius);
+}
+
+.board-card__title {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-bold);
+}
+
+.board-card__meta {
+  margin: var(--space-1) 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.board-card__empty {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.ranking-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ranking-table__head,
+.ranking-table__cell {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  border-bottom: var(--size-border) solid var(--color-raised);
+}
+
+.ranking-table__head {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+}
+
+.ranking-table__head--rank,
+.ranking-table__cell--rank {
+  color: var(--color-text-secondary);
+  width: var(--size-rank-column);
+}
+
+.ranking-table__cell--player {
+  overflow-wrap: anywhere;
+}
+
+.ranking-table__head--value,
+.ranking-table__cell--value {
+  text-align: right;
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+}

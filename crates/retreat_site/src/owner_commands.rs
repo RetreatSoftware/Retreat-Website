@@ -58,6 +58,9 @@ pub async fn execute_owner_command(
         | CommandAction::CancelListing
         | CommandAction::BuyListing
         | CommandAction::OpenTrades { .. }
+        | CommandAction::DeclareBoards
+        | CommandAction::ReportScore
+        | CommandAction::ShowRankings
         | CommandAction::NotImplemented { .. } => Err(CommandError {
             code: ERROR_OPERATOR_ONLY,
             message: format!(
