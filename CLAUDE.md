@@ -16,10 +16,11 @@ sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, 
 API) is done (2026-12-09). Build step 4 (ledger and wallet with the test faucet, integrity check) is done
 (2026-12-09). Build step 5 (item types, grant/consume API, inventory) is done (2026-12-09). Build step 6
 (marketplace: list, cancel, buy, trade history) is done (2026-12-09). Build step 7 (rankings: board declaration,
-score reports, top N on the game page) is done (2026-12-10). Build step 8 (the arena shooter end to end) is in
-progress: the site side is done (2026-12-10: arena seed, `/builds/arena/`, the no-store server offer); the engine,
-module and arena side waits for the user's approval of the engine contract (deferred identity check, platform
-adapter). `CURRENT_BUILD_STEP` stays 7 (step 8 adds no site command). Do not implement beyond what is explicitly requested. The full specification is
+score reports, top N on the game page) is done (2026-12-10). Build step 8 (the arena shooter end to end) is done
+(2026-12-10): the site side (arena seed, `/builds/arena/`, the no-store server offer) and the arena integration
+(engine platform adapter and deferred identity check, module `match_rewards`, Retreat-Arena's "Platform" section and
+its end-to-end gate `platform:end_to_end`); to try it by hand, Retreat-Arena's `play-site.bat` runs this site with
+the arena on `127.0.0.1:8080`. `CURRENT_BUILD_STEP` stays 7 (step 8 adds no site command). Do not implement beyond what is explicitly requested. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 
