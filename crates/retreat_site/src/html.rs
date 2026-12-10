@@ -38,6 +38,8 @@ pub fn csrf_hidden_field(viewer: &PageViewer) -> String {
 /// Where the token and layout stylesheets are served (`app::router`).
 pub const TOKENS_CSS_PATH: &str = "/assets/tokens.css";
 pub const SITE_CSS_PATH: &str = "/assets/site.css";
+/// Where the Play page's script (`assets/play.js`: loading screen and fullscreen toggle) is served.
+pub const PLAY_JS_PATH: &str = "/assets/play.js";
 
 /// Escapes text for HTML element content and double-quoted attribute values.
 pub fn escape_html(text: &str) -> String {

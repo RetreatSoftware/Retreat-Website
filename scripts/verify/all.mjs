@@ -9,6 +9,9 @@
 //
 // Each `scripts/verify/*.cmds` is a gate `verify:<stem>`: the built `retreat_site run-script <file>`,
 // which starts a throwaway PostgreSQL and a local server and writes PNGs to target/snapshots/<name>.png.
+// `browser:play_stage` (`play_stage.mjs`) drives a headless browser over the DevTools protocol through what
+// `--screenshot` cannot show: the Play page's loading screen and fullscreen toggle (play_loading.png,
+// play_fullscreen.png).
 // No wasm32 gate: the website is a native server only (Retreat-Website/CLAUDE.md). No timing gates.
 
 import { join, resolve } from "node:path";
@@ -30,6 +33,7 @@ export const WEBSITE_GATES = [
     needs: ["build"],
     run: [EXE, "run-script", "{file}"],
   },
+  { name: "browser:play_stage", pool: "browser", needs: ["build"], run: ["node", "scripts/verify/play_stage.mjs"] },
 ];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

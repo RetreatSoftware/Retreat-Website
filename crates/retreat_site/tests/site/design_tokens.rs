@@ -178,6 +178,41 @@ fn pages_have_no_inline_styles_and_one_logo_slot() {
     }
 }
 
+/// The Play page frames the game in a stage that starts loading (placeholder loading screen over the
+/// frame, removed by play.js) and has a fullscreen button inside the stage, so it stays reachable in
+/// fullscreen; the script that drives both is linked.
+#[test]
+fn play_page_has_the_loading_screen_and_the_fullscreen_button_in_its_stage() {
+    let config = SiteConfig::compiled().unwrap();
+    let viewer = PageViewer::signed_out("t");
+    let page = render_play_page(&config, &viewer, &game(), "rpt1.1.2.aa.bb");
+    let stage = page
+        .find("class=\"play-stage play-stage--loading\" data-play-stage")
+        .expect("the stage starts in the loading state");
+    let loading = page.find("data-play-loading").expect("loading screen");
+    let button = page
+        .find("data-play-fullscreen")
+        .expect("fullscreen button");
+    let stage_end = page
+        .find("<p class=\"play-note\"")
+        .expect("note after the stage");
+    assert!(
+        stage < loading && loading < button && button < stage_end,
+        "{page}"
+    );
+    assert!(page.contains("Loading Arena"), "{page}");
+    assert!(page.contains(">Fullscreen</button>"), "{page}");
+    assert!(
+        page.contains("data-label-exit=\"Exit fullscreen\""),
+        "{page}"
+    );
+    assert!(
+        page.contains("<script src=\"/assets/play.js\" defer></script>"),
+        "{page}"
+    );
+    assert_eq!(page.matches("data-play-frame").count(), 1);
+}
+
 fn game() -> PublishedGame {
     PublishedGame {
         id: 1,

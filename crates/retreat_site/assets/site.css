@@ -397,14 +397,92 @@ a:focus-visible {
   text-align: center;
 }
 
-/* Play page: the game build in a frame. */
+/* Play page: the game build in a frame, inside a stage with the loading screen and the fullscreen toolbar.
+   In fullscreen the stage fills the screen and the frame takes all the height the toolbar leaves. */
+.play-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  background: var(--color-background);
+}
+
+.play-stage__screen {
+  position: relative;
+  height: var(--size-play-frame-height);
+}
+
 .play-frame {
   display: block;
   width: 100%;
-  height: var(--size-play-frame-height);
+  height: 100%;
   border: var(--size-border) solid var(--color-border);
   border-radius: var(--size-radius);
   background: var(--color-raised);
+}
+
+.play-stage:fullscreen {
+  display: grid;
+  grid-template-rows: minmax(0, var(--size-grid-fraction)) auto;
+  padding: var(--space-2);
+}
+
+.play-stage:fullscreen .play-stage__screen {
+  height: auto;
+}
+
+.play-stage:fullscreen .play-frame {
+  border: 0;
+  border-radius: 0;
+}
+
+.play-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Placeholder loading screen over the frame; shown only while the stage is loading (play.js). */
+.play-loading {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  border-radius: var(--size-radius);
+  background: var(--color-surface);
+}
+
+.play-stage--loading .play-loading {
+  display: flex;
+}
+
+.play-loading__logo::before {
+  content: var(--logo-wordmark);
+  color: var(--color-text);
+  font-size: var(--font-size-logo);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--letter-spacing-logo);
+}
+
+.play-loading__spinner {
+  width: var(--size-play-spinner);
+  height: var(--size-play-spinner);
+  border: var(--size-play-spinner-stroke) solid var(--color-raised);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: play-spin var(--duration-play-spinner) linear infinite;
+}
+
+@keyframes play-spin {
+  to {
+    transform: rotate(var(--angle-full-turn));
+  }
+}
+
+.play-loading__text {
+  margin: 0;
+  color: var(--color-text-secondary);
 }
 
 .play-note {

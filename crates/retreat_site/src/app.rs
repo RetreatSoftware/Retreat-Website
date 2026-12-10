@@ -31,7 +31,8 @@
 //!   `POST /api/v1/game/items/consume` body `{"player_id", "item_id", "idempotency_key"}`;
 //!   `GET /api/v1/game/items?player=<player id>`
 //! - `GET /health` JSON health: service, database, migrations
-//! - `GET /assets/tokens.css`, `GET /assets/site.css` the stylesheets (compiled in)
+//! - `GET /assets/tokens.css`, `GET /assets/site.css` the stylesheets, `GET /assets/play.js` the Play
+//!   page script (all compiled in)
 //! - `GET /api/v1/session` JSON `{"csrf_token", "account"}`: the CSRF token for state-changing calls and
 //!   the signed-in account (or null)
 //! - `POST /api/v1/commands` body `{"line": "<command id> [arguments]"}`: runs a registered command and
@@ -87,7 +88,7 @@ use crate::game_access::{
 };
 use crate::game_builds::{build_file_path, content_type_of, default_builds_dir};
 use crate::game_pages::{
-    CatalogView, GameListings, render_catalog_page, render_game_page, render_play_page,
+    CatalogView, GameListings, PLAY_JS, render_catalog_page, render_game_page, render_play_page,
 };
 use crate::game_rules::{
     ERROR_GAME_NOT_FOUND, ERROR_GAMES_FILE, ERROR_INVALID_CATALOG_FILTER, ERROR_INVALID_GAME,
@@ -96,7 +97,7 @@ use crate::game_rules::{
     ERROR_TOKEN_USED, ERROR_TOKEN_WRONG_GAME,
 };
 use crate::games::{GamesLoaded, PublishedGame, published_catalog_entries, published_game};
-use crate::html::{PageViewer, SITE_CSS_PATH, TOKENS_CSS_PATH};
+use crate::html::{PLAY_JS_PATH, PageViewer, SITE_CSS_PATH, TOKENS_CSS_PATH};
 use crate::inventory_pages::render_inventory_page;
 use crate::item_rules::{
     ERROR_IDEMPOTENCY_KEY_REUSED, ERROR_INVALID_ITEM_REQUEST, ERROR_ITEM_CONSUMED,
@@ -203,6 +204,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route(TOKENS_CSS_PATH, get(tokens_css))
         .route(SITE_CSS_PATH, get(site_css))
+        .route(PLAY_JS_PATH, get(play_js))
         .route("/api/v1/session", get(session_info))
         .route("/api/v1/commands", post(run_command))
         .fallback(not_found)
@@ -1282,6 +1284,14 @@ async fn site_css() -> Response {
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
         SITE_CSS,
+    )
+        .into_response()
+}
+
+async fn play_js() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        PLAY_JS,
     )
         .into_response()
 }

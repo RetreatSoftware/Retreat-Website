@@ -5,6 +5,11 @@
 //!   retreat_site run-script <file.cmds> [--snapshot-dir <dir>]
 //!                                           run a script against a throwaway PostgreSQL and a live local
 //!                                           server; PNGs go to <dir> (default target/snapshots)
+//!   retreat_site serve-throwaway            serve the site on a free local port against a throwaway
+//!                                           PostgreSQL with the seeded games, for browser checks
+//!                                           (`scripts/verify/play_stage.mjs`); prints
+//!                                           `serve-throwaway: listening on http://...` and stops (database
+//!                                           deleted) when its stdin closes
 //!   retreat_site owner <command line>       run an owner command (`site.owner.*`: register games, create or
 //!                                           revoke server keys, check the ledger) against RETREAT_DATABASE_URL; prints the
 //!                                           JSON answer (a new server key is shown only there, once)
@@ -23,7 +28,7 @@ use retreat_site::script_runner::{SnapshotTarget, load_script, run_script};
 use retreat_site::throwaway_postgres::ThrowawayPostgres;
 use retreat_site::wallet::spawn_periodic_ledger_check;
 
-const USAGE: &str = "usage: retreat_site serve | retreat_site run-script <file.cmds> [--snapshot-dir <dir>] | retreat_site owner <command line> | retreat_site commands";
+const USAGE: &str = "usage: retreat_site serve | retreat_site serve-throwaway | retreat_site run-script <file.cmds> [--snapshot-dir <dir>] | retreat_site owner <command line> | retreat_site commands";
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
 
 #[tokio::main]
@@ -31,6 +36,7 @@ async fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let result = match arguments.first().map(String::as_str) {
         Some("serve") if arguments.len() == 1 => serve().await,
+        Some("serve-throwaway") if arguments.len() == 1 => serve_throwaway().await,
         Some("run-script") => match parse_run_script_arguments(&arguments[1..]) {
             Ok((script, folder)) => run_script_command(&script, folder).await,
             Err(error) => usage_error(&error),
@@ -114,6 +120,52 @@ async fn serve() -> Result<(), String> {
     })
     .await
     .map_err(|error| format!("server stopped: {error}"))
+}
+
+/// A site on a free local port with a throwaway database and the seeded games, for browser checks that
+/// drive the real pages. It stops when stdin closes (the caller closes it, or exits), so the throwaway
+/// PostgreSQL is always stopped and deleted, which killing the process would not do.
+async fn serve_throwaway() -> Result<(), String> {
+    let config = SiteConfig::compiled()?;
+    let postgres = tokio::task::spawn_blocking(ThrowawayPostgres::start)
+        .await
+        .map_err(|error| format!("throwaway PostgreSQL task failed: {error}"))??;
+    let pool = connect(&postgres.database_url()).await?;
+    run_migrations(&pool).await?;
+    let state = AppState::new(config, pool.clone());
+    execute_owner_command(&state, "site.owner.games_seed")
+        .await
+        .map_err(|error| {
+            format!(
+                "seeding the games failed: {}: {}",
+                error.code, error.message
+            )
+        })?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|error| format!("cannot open a local port: {error}"))?;
+    let address = listener
+        .local_addr()
+        .map_err(|error| format!("cannot read the server address: {error}"))?;
+    let server = tokio::spawn(
+        axum::serve(
+            listener,
+            router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .into_future(),
+    );
+    println!("serve-throwaway: listening on http://{address}");
+    // Wait for stdin to close (read until EOF on a blocking thread).
+    tokio::task::spawn_blocking(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    })
+    .await
+    .map_err(|error| format!("stdin watcher failed: {error}"))?;
+    server.abort();
+    pool.close().await;
+    drop(postgres);
+    println!("serve-throwaway: stopped");
+    Ok(())
 }
 
 async fn run_script_command(script: &Path, folder: Option<PathBuf>) -> Result<(), String> {

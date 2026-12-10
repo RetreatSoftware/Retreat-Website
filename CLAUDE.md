@@ -45,6 +45,8 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 - `target/debug/retreat_site run-script scripts/verify/<name>.cmds`: a script against a throwaway database and a live
   local server; PNGs in `target/snapshots/<name>.png` (open them).
 - `target/debug/retreat_site serve` (needs `RETREAT_DATABASE_URL`; `RETREAT_BIND`, default `127.0.0.1:8080`).
+- `target/debug/retreat_site serve-throwaway`: the site on a free port with a throwaway database and the seeded games
+  (for browser checks; stops when stdin closes). `node scripts/verify/play_stage.mjs`: the Play page browser check.
 - `target/debug/retreat_site commands`: every registered command id.
 - `target/debug/retreat_site owner <command line>` (needs `RETREAT_DATABASE_URL`): the owner's commands,
   e.g. `owner site.owner.games_load games.toml`, `owner site.owner.server_key_create arena` (prints the key once),
@@ -428,6 +430,29 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   the site's Play page and asserts the inventory and a marketplace listing, plus a reused token and a revoked key
   refused by the arena server. Catalog `play.png` now frames the arena placeholder.
 - **No new dependencies here.**
+
+## Decisions (agent, Play page loading screen and fullscreen, 2026-12-10)
+
+- **Requested by the user:** a loading screen while a game loads (a placeholder for now) and a button to toggle the
+  game fullscreen.
+- **Stage:** the Play page wraps the frame in `.play-stage` (`data-play-stage`), which starts with
+  `play-stage--loading` and `aria-busy="true"`. The placeholder loading screen (`game_pages::render_play_loading_screen`:
+  the logo wordmark from `--logo-wordmark`, a spinner, "Loading <game>") covers the frame until the frame's `load`
+  event. Replacing the placeholder is an edit there and in `site.css` (`.play-loading`). A build that keeps loading
+  after its page (a large WASM game) shows its own progress inside the frame; a "game ready" message from builds can
+  be added later if the site's screen should stay up until then.
+- **Fullscreen** puts the whole stage in fullscreen (frame plus its toolbar), so the button stays reachable there;
+  the label follows `fullscreenchange` ("Fullscreen" / "Exit fullscreen", `aria-pressed`), Esc works too, and focus
+  goes back to the frame after a toggle. The button is disabled when the browser does not allow fullscreen.
+- **Not a site command:** browsers allow fullscreen only from a user gesture, and the loading screen is page state,
+  so neither can be a server command in `SITE_COMMANDS`. The page's minimal JavaScript is `assets/play.js`, compiled
+  in and served at `/assets/play.js` (`html::PLAY_JS_PATH`).
+- **Check:** `scripts/verify/play_stage.mjs` (gate `browser:play_stage`) runs the new `retreat_site serve-throwaway`
+  (throwaway PostgreSQL, seeded games, stops when its stdin closes) and drives a headless Chrome/Edge over the
+  DevTools protocol: it holds the build's request to picture the loading screen (`play_loading.png`), releases it,
+  and clicks Fullscreen on and off (`play_fullscreen.png`). Headless Chrome needs the fullscreen permission granted
+  (`Browser.setPermission`, `allowWithoutGesture: true`); a second fullscreen request in one headless page is
+  refused, so the check enters and leaves once. No Node packages (Node's own `WebSocket`).
 
 ## Decisions (approved by the user, 2026-12-09)
 

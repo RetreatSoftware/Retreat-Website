@@ -33,6 +33,11 @@
   --size-card-min-width: 260px;
   --size-play-panel-width: 300px;
   --size-play-frame-height: 540px;
+  /* Play page loading screen and fullscreen (placeholder loading screen) */
+  --size-play-spinner: 48px;
+  --size-play-spinner-stroke: 4px;
+  --duration-play-spinner: 900ms;
+  --angle-full-turn: 1turn;
   --size-search-width: 320px;
   --size-grid-fraction: 1fr;
   --ratio-media: 16 / 9;

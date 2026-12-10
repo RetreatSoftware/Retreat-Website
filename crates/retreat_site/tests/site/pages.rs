@@ -34,6 +34,19 @@ async fn stylesheets_are_served_as_css() {
 }
 
 #[tokio::test]
+async fn play_script_is_served_as_javascript() {
+    let (status, script) = send(
+        &router_without_database(),
+        Method::GET,
+        retreat_site::html::PLAY_JS_PATH,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(script.contains("data-play-stage") && script.contains("requestFullscreen"));
+}
+
+#[tokio::test]
 async fn unknown_path_is_a_404_page() {
     let (status, html) = send(
         &router_without_database(),

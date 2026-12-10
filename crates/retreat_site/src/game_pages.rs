@@ -15,7 +15,8 @@ use crate::config::SiteConfig;
 use crate::game_rules::MediaKind;
 use crate::games::PublishedGame;
 use crate::html::{
-    PageViewer, csrf_hidden_field, escape_html, render_page, render_test_balance_label,
+    PLAY_JS_PATH, PageViewer, csrf_hidden_field, escape_html, render_page,
+    render_test_balance_label,
 };
 use crate::items::TradableItemType;
 use crate::market::MarketListing;
@@ -375,7 +376,18 @@ pub fn build_url_with_token(build_url: &str, token: &str) -> String {
     format!("{build_url}#play_token={token}")
 }
 
-/// The Play page: the game build in a frame, with the play token attached.
+/// The Play page's script (`assets/play.js`, served at `html::PLAY_JS_PATH`): hides the loading screen
+/// once the frame has loaded and toggles fullscreen.
+pub const PLAY_JS: &str = include_str!("../assets/play.js");
+
+/// The fullscreen button's labels (`play.js` switches between them from `data-label-*`).
+pub const PLAY_FULLSCREEN_ENTER_LABEL: &str = "Fullscreen";
+pub const PLAY_FULLSCREEN_EXIT_LABEL: &str = "Exit fullscreen";
+
+/// The Play page: the game build in a frame, with the play token attached. The frame sits in a stage
+/// (`data-play-stage`) that starts in the loading state: a placeholder loading screen covers the frame
+/// until it has loaded (`play.js`). Under the frame, the stage's toolbar holds the fullscreen button,
+/// which puts the whole stage in fullscreen, so the button stays reachable there.
 pub fn render_play_page(
     config: &SiteConfig,
     viewer: &PageViewer,
@@ -386,13 +398,36 @@ pub fn render_play_page(
     let body = format!(
         "<p class=\"breadcrumb\"><a href=\"{page}\" data-command=\"{GAME_OPEN_COMMAND_ID}\" data-command-args=\"{slug}\">{title}</a></p>\n\
          <h1 class=\"page-title\">Playing {title}</h1>\n\
+         <div class=\"play-stage play-stage--loading\" data-play-stage aria-busy=\"true\">\n\
+         <div class=\"play-stage__screen\">\n\
          <iframe class=\"play-frame\" src=\"{src}\" title=\"{title}\" referrerpolicy=\"no-referrer\" allow=\"fullscreen\" allowfullscreen data-play-frame></iframe>\n\
+         {loading}\n\
+         </div>\n\
+         <div class=\"play-toolbar\"><button type=\"button\" class=\"button play-toolbar__button\" data-play-fullscreen aria-pressed=\"false\" data-label-enter=\"{enter}\" data-label-exit=\"{exit}\">{enter}</button></div>\n\
+         </div>\n\
          <p class=\"play-note\">This session's play token works once and only for the next {minutes} minutes. \
-         If the game cannot connect, press Play on the game's page again.</p>",
+         If the game cannot connect, press Play on the game's page again.</p>\n\
+         <script src=\"{PLAY_JS_PATH}\" defer></script>",
         page = escape_html(&game_page_path(&game.slug)),
         slug = escape_html(&game.slug),
         title = escape_html(&game.title),
         src = escape_html(&build_url_with_token(&game.build_url, token)),
+        loading = render_play_loading_screen(game),
+        enter = PLAY_FULLSCREEN_ENTER_LABEL,
+        exit = PLAY_FULLSCREEN_EXIT_LABEL,
     );
     render_page(config, viewer, &format!("Playing {}", game.title), &body)
+}
+
+/// The placeholder loading screen shown over the game frame until it has loaded: the logo wordmark, a
+/// spinner and "Loading <game>". A placeholder until a final loading screen is designed; replacing it is
+/// an edit here and in `site.css` (`.play-loading`).
+pub fn render_play_loading_screen(game: &PublishedGame) -> String {
+    format!(
+        "<div class=\"play-loading\" data-play-loading role=\"status\">\
+         <span class=\"play-loading__logo\" aria-hidden=\"true\"></span>\
+         <span class=\"play-loading__spinner\" aria-hidden=\"true\"></span>\
+         <p class=\"play-loading__text\">Loading {title}</p></div>",
+        title = escape_html(&game.title),
+    )
 }
