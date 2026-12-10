@@ -79,38 +79,51 @@ impl ThrowawayPostgres {
                 "--no-sync",
             ],
         )?;
-        self.port = free_local_port()?;
-        // Settings go in the config file (not `pg_ctl -o`) so no shell quoting differs between systems.
-        let settings = format!(
-            "\n# Added by retreat_site::throwaway_postgres\nport = {}\nlisten_addresses = '127.0.0.1'\n\
-             unix_socket_directories = ''\nfsync = off\nsynchronous_commit = off\nfull_page_writes = off\n",
-            self.port
-        );
-        let config_path = self.data_dir.join("postgresql.conf");
-        let mut config = std::fs::read_to_string(&config_path)
-            .map_err(|error| format!("cannot read {}: {error}", config_path.display()))?;
-        config.push_str(&settings);
-        std::fs::write(&config_path, config)
-            .map_err(|error| format!("cannot write {}: {error}", config_path.display()))?;
-        let log_path = self.cluster_dir.join("server.log");
-        run_tool(
-            &self.bin_dir,
-            "pg_ctl",
-            &[
-                "-D",
-                &path_text(&self.data_dir),
-                "-l",
-                &path_text(&log_path),
-                "-w",
-                "-t",
-                "60",
-                "start",
-            ],
-        )
-        .map_err(|error| {
+        // The port is free when picked but not held until the server binds it, so a test starting its own
+        // cluster at the same moment can take it first (found 2026-12-10: "could not bind IPv4 address" in
+        // the check queue). Such a start is tried again on a new port; any other failure ends at once.
+        let mut attempt = 1;
+        loop {
+            self.port = free_local_port()?;
+            // Settings go in the config file (not `pg_ctl -o`) so no shell quoting differs between systems.
+            // A later `port` line overrides an earlier one, so a retry only appends.
+            let settings = format!(
+                "\n# Added by retreat_site::throwaway_postgres\nport = {}\nlisten_addresses = '127.0.0.1'\n\
+                 unix_socket_directories = ''\nfsync = off\nsynchronous_commit = off\nfull_page_writes = off\n",
+                self.port
+            );
+            let config_path = self.data_dir.join("postgresql.conf");
+            let mut config = std::fs::read_to_string(&config_path)
+                .map_err(|error| format!("cannot read {}: {error}", config_path.display()))?;
+            config.push_str(&settings);
+            std::fs::write(&config_path, config)
+                .map_err(|error| format!("cannot write {}: {error}", config_path.display()))?;
+            let log_path = self.cluster_dir.join(format!("server-{attempt}.log"));
+            let started = run_tool(
+                &self.bin_dir,
+                "pg_ctl",
+                &[
+                    "-D",
+                    &path_text(&self.data_dir),
+                    "-l",
+                    &path_text(&log_path),
+                    "-w",
+                    "-t",
+                    "60",
+                    "start",
+                ],
+            );
+            let Err(error) = started else { break };
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            format!("{error}\nserver log ({}):\n{log}", log_path.display())
-        })?;
+            if attempt < PORT_ATTEMPTS && port_was_taken(&log) {
+                attempt += 1;
+                continue;
+            }
+            return Err(format!(
+                "{error}\nserver log ({}, attempt {attempt} of {PORT_ATTEMPTS}):\n{log}",
+                log_path.display()
+            ));
+        }
         run_tool(
             &self.bin_dir,
             "createdb",
@@ -248,6 +261,15 @@ fn run_tool(bin_dir: &Path, tool: &str, arguments: &[&str]) -> Result<(), String
     }
 }
 
+/// Starts tried on a new port when another process took the picked one first.
+const PORT_ATTEMPTS: u32 = 5;
+
+/// Whether a failed start's server log says the port was taken (PostgreSQL's own words, any platform).
+fn port_was_taken(server_log: &str) -> bool {
+    server_log.contains("could not bind")
+        || server_log.contains("could not create any TCP/IP sockets")
+}
+
 /// A port nothing listens on right now (the OS picks it).
 fn free_local_port() -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -295,5 +317,23 @@ fn remove_leftover_clusters(bin_dir: &Path, root: &Path) {
         if old_enough {
             stop_and_delete_cluster(bin_dir, &entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::port_was_taken;
+
+    #[test]
+    fn a_start_that_lost_its_port_is_told_apart_from_other_failures() {
+        let windows = "LOG:  could not bind IPv4 address \"127.0.0.1\": Only one usage of each socket address\n\
+                       FATAL:  could not create any TCP/IP sockets";
+        let linux = "LOG:  could not bind IPv4 address \"127.0.0.1\": Address already in use";
+        assert!(port_was_taken(windows));
+        assert!(port_was_taken(linux));
+        assert!(!port_was_taken(
+            "FATAL:  data directory \"x\" has invalid permissions"
+        ));
+        assert!(!port_was_taken(""));
     }
 }
