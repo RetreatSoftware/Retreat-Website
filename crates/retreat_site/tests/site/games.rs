@@ -346,7 +346,7 @@ async fn play_form_issues_a_token_in_the_fragment_with_no_store_and_no_referrer(
     assert_eq!(page.headers["referrer-policy"], "no-referrer");
     assert!(
         page.body
-            .contains("src=\"/builds/stub/index.html#play_token=rpt1."),
+            .contains("src=\"/builds/arena/index.html#play_token=rpt1."),
         "{}",
         page.body
     );

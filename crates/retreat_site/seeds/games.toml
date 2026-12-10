@@ -9,8 +9,9 @@
 # tags: lowercase words joined by hyphens. [[game.media]]: kind screenshot | video, url, alt (what it
 # shows); listed in display order, the first screenshot is the catalog picture.
 #
-# Every seeded game plays the stub build (game_builds/stub/), which only shows that the play token
-# arrived. Build step 8 points the arena at the real arena shooter build.
+# The arena plays the real arena shooter's web build at /builds/arena/ (build step 8; not committed:
+# game_builds/arena/ holds a placeholder, see its index.html). Every other seeded game plays the stub
+# build (game_builds/stub/), which only shows that the play token arrived.
 
 [seed_owner]
 email = "games-owner@example.com"
@@ -20,13 +21,13 @@ display_name = "Retreat_Games"
 slug = "arena"
 title = "Arena"
 status = "published"
-build_url = "/builds/stub/index.html"
+build_url = "/builds/arena/index.html"
 owner_email = "games-owner@example.com"
 tags = ["shooter", "multiplayer"]
 description = """
 A fast arena shooter for up to eight players. Run, jump and shoot through a compact arena while the server keeps every hit fair.
 
-Stub build: the real arena shooter arrives in a later build step.
+Win a match to earn an Arena Champion Token, a tradable item in your inventory.
 """
 
 [[game.media]]

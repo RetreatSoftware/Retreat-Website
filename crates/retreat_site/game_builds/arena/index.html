@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Arena build not installed</title>
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/builds/stub/stub.css">
+</head>
+<body>
+<!--
+  Placeholder for the arena shooter's web build (build step 8). The real build (Retreat-Arena's
+  `node scripts/web/build.mjs`, about 90 MB) is not committed here: a site that plays it sets
+  RETREAT_BUILDS_DIR to a folder whose `arena/` holds the build (and `stub/` the stub build), and runs
+  the arena server with `--server-offer-file <that folder>/arena/retreat-server.json`. Retreat-Arena's
+  `scripts/platform/end_to_end.mjs` does exactly that. The play token is not read here: it stays in
+  this page's fragment, which never reaches a server.
+-->
+<main class="stub">
+  <p class="stub__label">Arena</p>
+  <h1 class="stub__title">The arena build is not installed on this site</h1>
+  <p class="stub__text">Set RETREAT_BUILDS_DIR to a folder with the arena web build in arena/ and start the arena server beside the site (Retreat-Arena: scripts/platform/end_to_end.mjs shows how).</p>
+</main>
+</body>
+</html>

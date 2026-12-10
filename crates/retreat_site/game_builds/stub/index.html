@@ -12,9 +12,9 @@
 <!--
   The stub build of the seeded games (build step 3). It shows how a game build receives its play token:
   the Play page loads the build with `#play_token=<token>` (the URL fragment is never sent to a server
-  and never put in a Referer header). The build reads it, removes it from the address bar at once, and a
-  real build hands it to the engine with `__retreat.command("net.identify <token>")`, so the network
-  Hello carries it to the game server, which verifies it with POST /api/v1/game/verify-token.
+  and never put in a Referer header). The build reads it and removes it from the address bar at once; a
+  real Retreat build (the engine, at launch, build step 8) makes it the client's identity token, so the
+  first network Hello carries it to the game server, which verifies it with POST /api/v1/game/verify-token.
 -->
 <main class="stub">
   <p class="stub__label">Stub game build</p>

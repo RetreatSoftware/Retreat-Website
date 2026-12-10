@@ -1032,6 +1032,11 @@ async fn build_file(
             response
                 .headers_mut()
                 .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+            if crate::game_builds::is_never_cached(&file) {
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            }
             response
         }
         Err(_) => not_found(State(state), context, uri).await,

@@ -16,9 +16,10 @@ sign-up and sign-in pages, signed-in header. Build step 3 (catalog, game pages, 
 API) is done (2026-12-09). Build step 4 (ledger and wallet with the test faucet, integrity check) is done
 (2026-12-09). Build step 5 (item types, grant/consume API, inventory) is done (2026-12-09). Build step 6
 (marketplace: list, cancel, buy, trade history) is done (2026-12-09). Build step 7 (rankings: board declaration,
-score reports, top N on the game page) is done (2026-12-10); `CURRENT_BUILD_STEP` is 7. Next is step 8 (the arena
-shooter end to end). Do not
-implement beyond what is explicitly requested; each later build step is its own session. The full specification is
+score reports, top N on the game page) is done (2026-12-10). Build step 8 (the arena shooter end to end) is in
+progress: the site side is done (2026-12-10: arena seed, `/builds/arena/`, the no-store server offer); the engine,
+module and arena side waits for the user's approval of the engine contract (deferred identity check, platform
+adapter). `CURRENT_BUILD_STEP` stays 7 (step 8 adds no site command). Do not implement beyond what is explicitly requested. The full specification is
 [`../WEBSITE_SPEC.md`](../WEBSITE_SPEC.md) (vision: [`../PLATFORM.md`](../PLATFORM.md)); build order is its section 12.
 Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 
@@ -398,6 +399,34 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   period, retries, every refusal, `rankings_empty.png` and `rankings.png`). Integration tests in
   `tests/site/rankings.rs` (they reuse the step-5 helpers of `tests/site/items.rs`, made `pub(crate)`).
 - **No new dependencies.**
+
+## Decisions (agent, build step 8, 2026-12-10)
+
+- **How the arena integration works** (the details live where the code is: engine `CLAUDE.md` "Platform adapter and
+  deferred identity", Retreat-Modules `CLAUDE.md` "Match rewards", Retreat-Arena `CLAUDE.md` "Platform"): Play frames
+  `/builds/arena/index.html#play_token=<token>`; the engine reads and clears the fragment **at launch** and the
+  client's first hello carries the token (a page-side `net.identify` raced that hello, so step 3's note is replaced:
+  the engine, not the page, hands the token over). The arena server, started with `RETREAT_PLATFORM_URL` and
+  `RETREAT_PLATFORM_KEY`, calls `POST /api/v1/game/verify-token` from a worker thread while the engine's identity
+  check answers `Pending` (a new engine contract value), then lets the player in under `player_id`. At start it
+  declares `arena_champion_token` ("Arena Champion Token", tradable, schema 1; a placeholder) and grants one to each
+  match winner through `POST /api/v1/game/items/grant` (idempotency key `<run id>/match-<n>/<player id>`). The
+  browser never calls the economic API; nothing on the site changed for it.
+- **Build hosting (D7):** the seeded `arena` game's `build_url` is `/builds/arena/index.html`; the other seeded games
+  keep the stub. The real build (Retreat-Arena `target/web`, ~90 MB) is not committed: `game_builds/arena/index.html`
+  is a placeholder saying how to install it; a site that plays the arena sets `RETREAT_BUILDS_DIR` to a folder with
+  `arena/` (the build) and `stub/`. **How the page finds the game server:** the arena server writes
+  `retreat-server.json` (port, certificate hash) into `<builds>/arena/` (`--server-offer-file`), served beside the
+  build with `Cache-Control: no-store` (`game_builds::is_never_cached`: it changes at every server start), and the
+  page joins `https://<page host>:<port>`: the game server runs on the site's host for now; a deployment needs the
+  address from the site (decide with the cloud vendor).
+- **Scores:** the arena reports no score yet (optional in step 8; left out to keep the step small).
+- **The end-to-end check lives in Retreat-Arena** (`scripts/platform/end_to_end.mjs`, gate `platform:end_to_end`),
+  because it needs the game's native and web builds; it fetches this repository at a commit pinned in its
+  `scripts/platform/website.mjs` (bump the pin when a site change matters to it). It drives a real browser through
+  the site's Play page and asserts the inventory and a marketplace listing, plus a reused token and a revoked key
+  refused by the arena server. Catalog `play.png` now frames the arena placeholder.
+- **No new dependencies here.**
 
 ## Decisions (approved by the user, 2026-12-09)
 

@@ -58,6 +58,16 @@ pub fn content_type_of(path: &Path) -> Option<&'static str> {
     })
 }
 
+/// The name of a game server's offer beside its build (`retreat-server.json`: port and certificate hash,
+/// written by the server at every start with `--server-offer-file`; engine "Platform adapter").
+pub const SERVER_OFFER_FILE_NAME: &str = "retreat-server.json";
+
+/// Whether a build file must never be cached: the server offer changes at every game server start
+/// (build step 8), so a cached copy would join with an old certificate hash. Other files may be.
+pub fn is_never_cached(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()) == Some(SERVER_OFFER_FILE_NAME)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +91,15 @@ mod tests {
         ] {
             assert_eq!(build_file_path(root, bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn only_the_server_offer_is_never_cached() {
+        assert!(is_never_cached(Path::new(
+            "/srv/builds/arena/retreat-server.json"
+        )));
+        assert!(!is_never_cached(Path::new("/srv/builds/arena/index.html")));
+        assert!(!is_never_cached(Path::new("/srv/builds/arena/other.json")));
     }
 
     #[test]
