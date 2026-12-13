@@ -312,6 +312,7 @@ mod tests {
             OfferRefusal::Busy
         );
         drop(waiting);
+        let _fresh = relay.register(1, "a").unwrap();
         let own: Vec<_> = (0..MAX_PENDING_PER_ACCOUNT)
             .map(|_| relay.offer("a", 7, String::new()).unwrap())
             .collect();
