@@ -26,6 +26,8 @@ const WEBSITE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".."
 const EXE = resolve(WEBSITE_ROOT, "target", "debug", process.platform === "win32" ? "retreat_site.exe" : "retreat_site");
 const SNAPSHOTS = resolve(WEBSITE_ROOT, "target", "snapshots");
 const TIMEOUT_MS = 120_000;
+// Apart from the check's own time: starting a throwaway PostgreSQL took over 120 s on a busy PC.
+const SITE_START_TIMEOUT_MS = 600_000;
 const WINDOW = { width: 1280, height: 800 };
 // The same candidates as `browser_snapshot.rs`.
 const BROWSER_CANDIDATES = [
@@ -92,9 +94,16 @@ async function startBrowser(profile) {
     "about:blank",
   ], { stdio: "ignore" });
   const portFile = join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-  if (!existsSync(portFile)) fail("the browser did not open its DevTools port within 10 s");
-  const port = readFileSync(portFile, "utf8").split("\n")[0].trim();
+  // The browser may still hold the file while writing it (EBUSY), so read until it gives a port.
+  let port = "";
+  await waitUntil("the browser's DevTools port", () => {
+    try {
+      port = readFileSync(portFile, "utf8").split("\n")[0].trim();
+    } catch {
+      port = "";
+    }
+    return port !== "";
+  }, 60_000);
   const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
   const page = targets.find((target) => target.type === "page");
   if (!page) fail("the browser has no page target");
@@ -234,11 +243,12 @@ async function main() {
   const profile = mkdtempSync(join(tmpdir(), "retreat-play-stage-"));
   let browser = null;
   let page = null;
-  const timer = setTimeout(() => {
-    console.error(`play_stage: timed out after ${TIMEOUT_MS / 1000} s`);
+  const giveUpAfter = (ms, what) => setTimeout(() => {
+    console.error(`play_stage: ${what} timed out after ${ms / 1000} s`);
     process.exitCode = 1;
     cleanup().finally(() => process.exit(1));
-  }, TIMEOUT_MS);
+  }, ms);
+  let timer = giveUpAfter(SITE_START_TIMEOUT_MS, "starting the site");
   async function cleanup() {
     try { page?.socket.close(); } catch { /* already closed */ }
     if (browser && browser.exitCode === null) {
@@ -254,6 +264,8 @@ async function main() {
   try {
     const base = await url;
     console.log(`play_stage: site at ${base}`);
+    clearTimeout(timer);
+    timer = giveUpAfter(TIMEOUT_MS, "the check");
     const started = await startBrowser(profile);
     browser = started.browser;
     page = await connect(started.pageSocketUrl);
