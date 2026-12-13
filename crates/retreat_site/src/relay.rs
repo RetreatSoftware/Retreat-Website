@@ -29,6 +29,8 @@ use crate::session_tokens::to_hex;
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Offers of one server waiting for an answer at once.
 pub const MAX_PENDING_OFFERS: usize = 16;
+/// Offers of one account waiting on one server at once: one account cannot take every join slot.
+pub const MAX_PENDING_PER_ACCOUNT: usize = 2;
 /// Connected servers of one game (a key holder cannot fill the memory with nonces).
 pub const MAX_SERVERS_PER_GAME: usize = 64;
 /// A larger offer is refused (the engine's `max_offer_bytes`).
@@ -88,7 +90,8 @@ struct Server {
     /// Which registration this is: a replaced connection must not remove its successor.
     generation: u64,
     to_socket: mpsc::Sender<ToServer>,
-    pending: HashMap<u64, oneshot::Sender<OfferReply>>,
+    /// request id -> (account, who waits for the answer)
+    pending: HashMap<u64, (i64, oneshot::Sender<OfferReply>)>,
 }
 
 #[derive(Debug, Default)]
@@ -177,6 +180,7 @@ impl RelayRegistry {
     pub fn offer(
         &self,
         server_id: &str,
+        account_id: i64,
         sdp: String,
     ) -> Result<(u64, oneshot::Receiver<OfferReply>), OfferRefusal> {
         let mut servers = self.lock();
@@ -187,8 +191,13 @@ impl RelayRegistry {
             .get_mut(server_id)
             .ok_or(OfferRefusal::NotConnected)?;
         // Requests that stopped waiting no longer count.
-        server.pending.retain(|_, reply| !reply.is_closed());
-        if server.pending.len() >= MAX_PENDING_OFFERS {
+        server.pending.retain(|_, (_, reply)| !reply.is_closed());
+        let own = server
+            .pending
+            .values()
+            .filter(|(account, _)| *account == account_id)
+            .count();
+        if server.pending.len() >= MAX_PENDING_OFFERS || own >= MAX_PENDING_PER_ACCOUNT {
             return Err(OfferRefusal::Busy);
         }
         let (reply, answer) = oneshot::channel();
@@ -200,7 +209,7 @@ impl RelayRegistry {
                 timeout_ms: ANSWER_TIMEOUT.as_millis() as u64,
             })
             .map_err(|_| OfferRefusal::Busy)?;
-        server.pending.insert(request_id, reply);
+        server.pending.insert(request_id, (account_id, reply));
         Ok((request_id, answer))
     }
 
@@ -220,7 +229,7 @@ impl RelayRegistry {
             .get_mut(server_id)
             .filter(|server| server.generation == generation)
             .and_then(|server| server.pending.remove(&request_id));
-        if let Some(waiting) = waiting {
+        if let Some((_, waiting)) = waiting {
             let _ = waiting.send(reply);
         }
     }
@@ -258,7 +267,7 @@ mod tests {
     async fn an_offer_reaches_the_server_and_its_answer_comes_back() {
         let relay = RelayRegistry::default();
         let mut server = relay.register(1, "a").unwrap();
-        let (request_id, answer) = relay.offer("a", "offer".to_string()).unwrap();
+        let (request_id, answer) = relay.offer("a", 1, "offer".to_string()).unwrap();
         assert!(matches!(
             server.messages.recv().await,
             Some(ToServer::Offer { .. })
@@ -278,7 +287,7 @@ mod tests {
     async fn a_replacement_fails_waiting_offers_and_survives_the_old_unregister() {
         let relay = RelayRegistry::default();
         let old = relay.register(1, "a").unwrap();
-        let (_, answer) = relay.offer("a", "offer".to_string()).unwrap();
+        let (_, answer) = relay.offer("a", 1, "offer".to_string()).unwrap();
         let new = relay.register(1, "a").unwrap();
         assert!(answer.await.is_err());
         relay.unregister("a", old.generation);
@@ -286,7 +295,7 @@ mod tests {
         relay.unregister("a", new.generation);
         assert!(relay.is_empty());
         assert_eq!(
-            relay.offer("a", String::new()).unwrap_err(),
+            relay.offer("a", 1, String::new()).unwrap_err(),
             OfferRefusal::NotConnected
         );
     }
@@ -296,13 +305,19 @@ mod tests {
         let relay = RelayRegistry::default();
         let _server = relay.register(1, "a").unwrap();
         let waiting: Vec<_> = (0..MAX_PENDING_OFFERS)
-            .map(|_| relay.offer("a", String::new()).unwrap())
+            .map(|index| relay.offer("a", index as i64, String::new()).unwrap())
             .collect();
         assert_eq!(
-            relay.offer("a", String::new()).unwrap_err(),
+            relay.offer("a", 99, String::new()).unwrap_err(),
             OfferRefusal::Busy
         );
         drop(waiting);
+        let own: Vec<_> = (0..MAX_PENDING_PER_ACCOUNT)
+            .map(|_| relay.offer("a", 7, String::new()).unwrap())
+            .collect();
+        assert!(relay.offer("a", 7, String::new()).is_err());
+        assert!(relay.offer("a", 8, String::new()).is_ok());
+        drop(own);
     }
 
     #[test]

@@ -464,7 +464,7 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   loaded page stays valid. `GET /builds/<folder>/retreat-server.json` answers it while a server of that build's game
   is connected (newest wins), else the file on disk (the Rust arena's port and certificate hash, unchanged).
 - **Offers need a signed-in session** (a junk offer costs a join slot) and are limited per account
-  (`RELAY_PER_ACCOUNT` 60/min), per server (16 waiting, 10 s each) and per game (64 servers). Busy or not connected
+  (`RELAY_PER_ACCOUNT` 60/min), per server (16 waiting, 2 of them per account, 10 s each) and per game (64 servers). Busy or not connected
   is 503 with `Retry-After: 1`; the engine's client retries.
 - **Revocation** is seen at the next offer or ping (20 s): the owner's command runs in another process.
 - **One instance:** the registry is in memory. With several site processes the socket and the page's request must
