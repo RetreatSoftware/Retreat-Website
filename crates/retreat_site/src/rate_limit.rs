@@ -60,6 +60,12 @@ pub const SCORE_PER_GAME: RateLimit = RateLimit {
     window_secs: 60,
 };
 
+/// WebRTC offers relayed per account: a join is one, a reconnect a few.
+pub const RELAY_PER_ACCOUNT: RateLimit = RateLimit {
+    max_events: 60,
+    window_secs: 60,
+};
+
 /// Above this many keys, expired windows are dropped on the next record.
 const PRUNE_ABOVE_KEYS: usize = 10_000;
 
@@ -155,6 +161,7 @@ pub struct GameRateLimits {
     pub verify_per_key: Mutex<RateLimiter>,
     pub grant_per_game: Mutex<RateLimiter>,
     pub score_per_game: Mutex<RateLimiter>,
+    pub relay_per_account: Mutex<RateLimiter>,
 }
 
 impl GameRateLimits {
@@ -169,6 +176,7 @@ impl GameRateLimits {
             verify_per_key: Mutex::new(RateLimiter::new(verify_per_key)),
             grant_per_game: Mutex::new(RateLimiter::new(grant_per_game)),
             score_per_game: Mutex::new(RateLimiter::new(SCORE_PER_GAME)),
+            relay_per_account: Mutex::new(RateLimiter::new(RELAY_PER_ACCOUNT)),
         }
     }
 

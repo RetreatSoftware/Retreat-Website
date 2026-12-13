@@ -30,6 +30,8 @@
 //!   `POST /api/v1/game/items/grant` body `{"player_id", "type_key", "idempotency_key", "attributes"?}`;
 //!   `POST /api/v1/game/items/consume` body `{"player_id", "item_id", "idempotency_key"}`;
 //!   `GET /api/v1/game/items?player=<player id>`
+//! - `GET /api/v1/game/relay` a game server's WebSocket, and `POST /api/v1/relay/{server_id}/rtc` a signed-in
+//!   page's WebRTC offer: the connection-setup relay (`relay.rs`)
 //! - `GET /health` JSON health: service, database, migrations
 //! - `GET /assets/tokens.css`, `GET /assets/site.css` the stylesheets, `GET /assets/play.js` the Play
 //!   page script (all compiled in)
@@ -86,7 +88,9 @@ use crate::design_tokens::{SITE_CSS, TOKENS_CSS};
 use crate::game_access::{
     CreatedServerKey, RevokedServerKeys, VerifiedPlayer, issue_play_token, verify_play_token,
 };
-use crate::game_builds::{build_file_path, content_type_of, default_builds_dir};
+use crate::game_builds::{
+    SERVER_OFFER_FILE_NAME, build_file_path, content_type_of, default_builds_dir,
+};
 use crate::game_pages::{
     CatalogView, GameListings, PLAY_JS, render_catalog_page, render_game_page, render_play_page,
 };
@@ -137,6 +141,11 @@ use crate::rankings::{
     declare_boards, load_board_ranking, load_game_rankings, report_score,
 };
 use crate::rate_limit::{AccountRateLimits, GameRateLimits};
+use crate::relay::RelayRegistry;
+use crate::relay_http::{
+    RELAY_OFFER_ROUTE, RELAY_SERVER_PATH, connected_server_offer, offer as relay_offer,
+    server_socket,
+};
 use crate::session_tokens::{
     CSRF_HEADER, SESSION_COOKIE, cookie_value, session_clear_cookie, session_set_cookie,
 };
@@ -154,6 +163,8 @@ pub struct AppState {
     pub game_limits: Arc<GameRateLimits>,
     /// Where `/builds/` files come from (`game_builds::default_builds_dir`).
     pub builds_dir: PathBuf,
+    /// Game servers connected for connection setup (`relay.rs`).
+    pub relay: Arc<RelayRegistry>,
 }
 
 impl AppState {
@@ -165,6 +176,7 @@ impl AppState {
             limits: Arc::new(AccountRateLimits::new()),
             game_limits: Arc::new(GameRateLimits::new()),
             builds_dir: default_builds_dir(),
+            relay: Arc::default(),
         }
     }
 }
@@ -201,6 +213,8 @@ pub fn router(state: AppState) -> Router {
         .route(SCORES_PATH, post(scores_api))
         .route("/builds/{*path}", get(build_file))
         .route(VERIFY_TOKEN_PATH, post(verify_token_api))
+        .route(RELAY_SERVER_PATH, get(server_socket))
+        .route(RELAY_OFFER_ROUTE, post(relay_offer))
         .route("/health", get(health))
         .route(TOKENS_CSS_PATH, get(tokens_css))
         .route(SITE_CSS_PATH, get(site_css))
@@ -1023,6 +1037,20 @@ async fn build_file(
     Path(path): Path<String>,
     uri: Uri,
 ) -> Response {
+    // A game server connected to the relay says where it is; its file on disk, if any, is the fallback.
+    if let Some(folder) = path.strip_suffix(&format!("/{SERVER_OFFER_FILE_NAME}"))
+        && build_file_path(&state.builds_dir, &path).is_some()
+        && let Some(offer) = connected_server_offer(&state, folder).await
+    {
+        return (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            offer,
+        )
+            .into_response();
+    }
     let file = build_file_path(&state.builds_dir, &path)
         .and_then(|file| content_type_of(&file).map(|content_type| (file, content_type)));
     let Some((file, content_type)) = file else {

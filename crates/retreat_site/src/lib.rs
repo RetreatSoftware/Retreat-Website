@@ -30,6 +30,8 @@
 //! - Rankings (step 7): pure `ranking_rules` (board shape, schema-version rule, bounds, best value per sort
 //!   order, ISO weeks in UTC, top-N ordering and ties, refusal codes); against PostgreSQL `rankings`
 //!   (declare boards, report scores, a game's top N); shown on the game page (`game_pages`).
+//! - Connection-setup relay: `relay` (registry of connected game servers, messages) and `relay_http` (the
+//!   server's WebSocket and the page's offer).
 
 pub mod account_rules;
 pub mod accounts;
@@ -63,6 +65,8 @@ pub mod player_ids;
 pub mod ranking_rules;
 pub mod rankings;
 pub mod rate_limit;
+pub mod relay;
+pub mod relay_http;
 pub mod script_runner;
 pub mod server_keys;
 pub mod session_tokens;

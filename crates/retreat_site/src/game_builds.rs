@@ -58,8 +58,9 @@ pub fn content_type_of(path: &Path) -> Option<&'static str> {
     })
 }
 
-/// The name of a game server's offer beside its build (`retreat-server.json`: port and certificate hash,
-/// written by the server at every start with `--server-offer-file`; engine "Platform adapter").
+/// The name of a game server's offer beside its build (`retreat-server.json`). The Rust server writes its port and
+/// certificate hash there at every start (`--server-offer-file`); a C++ server is named by the relay instead
+/// (`relay.rs`: `{"server_id"}`).
 pub const SERVER_OFFER_FILE_NAME: &str = "retreat-server.json";
 
 /// Whether a build file must never be cached: the server offer changes at every game server start

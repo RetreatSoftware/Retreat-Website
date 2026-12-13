@@ -11,6 +11,7 @@ mod items;
 mod market;
 mod pages;
 mod rankings;
+mod relay;
 mod script_runner;
 mod support;
 mod wallet;

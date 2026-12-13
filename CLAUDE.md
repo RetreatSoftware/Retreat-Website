@@ -454,6 +454,23 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   (`Browser.setPermission`, `allowWithoutGesture: true`); a second fullscreen request in one headless page is
   refused, so the check enters and leaves once. No Node packages (Node's own `WebSocket`).
 
+## Decisions (agent, game server relay, 2026-12-13, engine migration task N6)
+
+- **Only connection setup passes through the site.** Game data flows directly between browser and game server over
+  WebRTC. A C++ game server keeps one outbound WebSocket (`/api/v1/game/relay`, server key), so it needs no inbound
+  TCP and no certificate; the page posts its offer to `POST /api/v1/relay/{server_id}/rtc` (`relay.rs`,
+  `relay_http.rs`; engine `CLAUDE.md`, "C++ website link").
+- **Server id** = 128 bits of SHA-256 of the game id and the server's per-run nonce: it survives a reconnect, so a
+  loaded page stays valid. `GET /builds/<folder>/retreat-server.json` answers it while a server of that build's game
+  is connected (newest wins), else the file on disk (the Rust arena's port and certificate hash, unchanged).
+- **Offers need a signed-in session** (a junk offer costs a join slot) and are limited per account
+  (`RELAY_PER_ACCOUNT` 60/min), per server (16 waiting, 10 s each) and per game (64 servers). Busy or not connected
+  is 503 with `Retry-After: 1`; the engine's client retries.
+- **Revocation** is seen at the next offer or ping (20 s): the owner's command runs in another process.
+- **One instance:** the registry is in memory. With several site processes the socket and the page's request must
+  reach the same one.
+- Dependencies: axum's `ws` feature; `tokio-tungstenite` and `futures-util` for tests only (both already under axum).
+
 ## Decisions (approved by the user, 2026-12-09)
 
 - **Stack: a Rust service plus PostgreSQL**, server-rendered pages with minimal JavaScript, one managed host.
