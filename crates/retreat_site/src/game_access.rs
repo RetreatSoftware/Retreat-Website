@@ -241,12 +241,11 @@ pub async fn verify_play_token(
     token: &str,
     idempotency_key: Option<&str>,
 ) -> Result<VerifiedPlayer, CommandError> {
-    if let Some(key) = server_key {
-        lock(&limits.verify_per_key)
-            .check_and_record(key, limits.now_secs())
-            .map_err(|retry| too_many_attempts_error("token verify", retry))?;
-    }
+    // The key is checked first: a limit keyed by what an unknown caller sends would grow without bound.
     let game_id = authenticate_server_key(pool, server_key).await?;
+    lock(&limits.verify_per_key)
+        .check_and_record(&game_id.to_string(), limits.now_secs())
+        .map_err(|retry| too_many_attempts_error("token verify", retry))?;
     if idempotency_key
         .is_some_and(|key| key.is_empty() || key.chars().count() > IDEMPOTENCY_KEY_MAX_CHARS)
     {

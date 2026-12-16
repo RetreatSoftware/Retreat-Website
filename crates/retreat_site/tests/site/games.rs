@@ -22,6 +22,8 @@ use retreat_site::owner_commands::execute_owner_command;
 use retreat_site::session_tokens::{CSRF_COOKIE, CSRF_HEADER};
 use retreat_site::throwaway_postgres::ThrowawayPostgres;
 use sqlx::PgPool;
+
+use crate::support::state_without_database;
 use tower::ServiceExt;
 
 struct Site {
@@ -737,4 +739,49 @@ async fn build_files_are_served_and_paths_cannot_escape() {
             "{bad}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_compressed_build_copy_is_sent_to_a_browser_that_accepts_it() {
+    let builds = std::env::temp_dir().join(format!("retreat-site-builds-{}", std::process::id()));
+    std::fs::create_dir_all(builds.join("game")).unwrap();
+    std::fs::write(builds.join("game/game.wasm"), "plain").unwrap();
+    std::fs::write(builds.join("game/game.wasm.br"), "brotli").unwrap();
+    std::fs::write(builds.join("game/game.wasm.gz"), "gzip").unwrap();
+    std::fs::write(builds.join("game/orphan.js.br"), "brotli").unwrap();
+    let mut state = state_without_database();
+    state.builds_dir = builds.clone();
+    let site = router(state);
+    let get = |path: &str, accept: &str| {
+        let request = Request::get(path)
+            .header("accept-encoding", accept)
+            .body(Body::empty())
+            .unwrap();
+        site.clone().oneshot(request)
+    };
+    for (accept, encoding, body) in [
+        ("gzip, deflate, br", Some("br"), "brotli"),
+        ("gzip, deflate", Some("gzip"), "gzip"),
+        ("identity", None, "plain"),
+    ] {
+        let response = get("/builds/game/game.wasm", accept).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{accept}");
+        assert_eq!(response.headers()["content-type"], "application/wasm");
+        assert_eq!(response.headers()["vary"], "Accept-Encoding");
+        assert_eq!(
+            response
+                .headers()
+                .get("content-encoding")
+                .map(|value| value.to_str().unwrap()),
+            encoding,
+            "{accept}"
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes.as_ref(), body.as_bytes());
+    }
+    for missing in ["/builds/game/orphan.js", "/builds/game/game.wasm.br"] {
+        let response = get(missing, "br").await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{missing}");
+    }
+    std::fs::remove_dir_all(&builds).unwrap();
 }

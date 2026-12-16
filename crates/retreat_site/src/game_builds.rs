@@ -34,6 +34,39 @@ pub fn build_file_path(root: &Path, relative: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// The compressed copies a build may hold beside a file (`<file>.br`, `<file>.gz`, written by the engine's web build),
+/// best first: `(Content-Encoding, suffix)`. The site compresses nothing itself.
+pub const COMPRESSED_COPIES: [(&str, &str); 2] = [("br", ".br"), ("gzip", ".gz")];
+
+/// Whether an `Accept-Encoding` value allows `coding`: listed (or `*`) and not refused with `q=0`.
+pub fn accepts_encoding(accept_encoding: &str, coding: &str) -> bool {
+    // The coding named itself decides; `*` only when it is not named.
+    let mut any = false;
+    for item in accept_encoding.split(',') {
+        let mut parts = item.split(';');
+        let name = parts.next().unwrap_or_default().trim();
+        let refused = parts.any(|parameter| {
+            parameter
+                .trim()
+                .strip_prefix("q=")
+                .and_then(|quality| quality.trim().parse::<f32>().ok())
+                .is_some_and(|quality| quality <= 0.0)
+        });
+        if name.eq_ignore_ascii_case(coding) {
+            return !refused;
+        }
+        any = any || (name == "*" && !refused);
+    }
+    any
+}
+
+/// The path of a file's compressed copy.
+pub fn compressed_copy(file: &Path, suffix: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 /// The `Content-Type` of a build file by its extension; `None` for types the site does not serve.
 pub fn content_type_of(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -115,5 +148,13 @@ mod tests {
         );
         assert_eq!(content_type_of(Path::new("a/secret.toml")), None);
         assert_eq!(content_type_of(Path::new("a/noextension")), None);
+    }
+
+    #[test]
+    fn the_named_coding_decides_before_the_star() {
+        assert!(accepts_encoding("gzip, br", "br"));
+        assert!(accepts_encoding("*", "br"));
+        assert!(!accepts_encoding("br;q=0, *", "br"));
+        assert!(!accepts_encoding("identity", "br"));
     }
 }

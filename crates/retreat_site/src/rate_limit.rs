@@ -39,7 +39,13 @@ pub const LOGIN_FAILURES_PER_ACCOUNT: RateLimit = RateLimit {
     window_secs: 15 * 60,
 };
 
-/// Play-token verifies per game server key (build step 3). Generous: a game server verifies once per
+/// Play presses per account: each one stores a token row.
+pub const PLAY_PER_ACCOUNT: RateLimit = RateLimit {
+    max_events: 30,
+    window_secs: 60,
+};
+
+/// Play-token verifies per game, counted after the server key is checked (build step 3). Generous: a game server verifies once per
 /// joining player; this only stops a runaway or abusive server.
 pub const VERIFY_PER_KEY: RateLimit = RateLimit {
     max_events: 600,
@@ -60,9 +66,10 @@ pub const SCORE_PER_GAME: RateLimit = RateLimit {
     window_secs: 60,
 };
 
-/// WebRTC offers relayed per account: a join is one, a reconnect a few.
+/// WebRTC offers relayed per account: a join is one, a reconnect a few. Each one can hold a connection slot
+/// of the game server until its join times out (about 60 s), so one account must not fill the server.
 pub const RELAY_PER_ACCOUNT: RateLimit = RateLimit {
-    max_events: 60,
+    max_events: 10,
     window_secs: 60,
 };
 
@@ -129,6 +136,7 @@ pub struct AccountRateLimits {
     pub signup_per_email: Mutex<RateLimiter>,
     pub login_per_ip: Mutex<RateLimiter>,
     pub login_failures_per_account: Mutex<RateLimiter>,
+    pub play_per_account: Mutex<RateLimiter>,
 }
 
 impl AccountRateLimits {
@@ -139,6 +147,7 @@ impl AccountRateLimits {
             signup_per_email: Mutex::new(RateLimiter::new(SIGNUP_PER_EMAIL)),
             login_per_ip: Mutex::new(RateLimiter::new(LOGIN_PER_IP)),
             login_failures_per_account: Mutex::new(RateLimiter::new(LOGIN_FAILURES_PER_ACCOUNT)),
+            play_per_account: Mutex::new(RateLimiter::new(PLAY_PER_ACCOUNT)),
         }
     }
 

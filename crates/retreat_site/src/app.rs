@@ -66,6 +66,7 @@ use sqlx::PgPool;
 use crate::account_rules::{
     ERROR_CSRF_MISMATCH, ERROR_CSRF_MISSING, ERROR_DATABASE, ERROR_EMAIL_TAKEN,
     ERROR_NOT_SIGNED_IN, ERROR_TOO_MANY_ATTEMPTS, ERROR_WRONG_CREDENTIALS, not_signed_in_error,
+    too_many_attempts_error,
 };
 use crate::accounts::{
     AccountSummary, NewSession, SignUpInput, account_of_session, log_in, log_out, sign_up,
@@ -89,7 +90,8 @@ use crate::game_access::{
     CreatedServerKey, RevokedServerKeys, VerifiedPlayer, issue_play_token, verify_play_token,
 };
 use crate::game_builds::{
-    SERVER_OFFER_FILE_NAME, build_file_path, content_type_of, default_builds_dir,
+    COMPRESSED_COPIES, SERVER_OFFER_FILE_NAME, accepts_encoding, build_file_path, compressed_copy,
+    content_type_of, default_builds_dir,
 };
 use crate::game_pages::{
     CatalogView, GameListings, PLAY_JS, render_catalog_page, render_game_page, render_play_page,
@@ -140,6 +142,7 @@ use crate::rankings::{
     BoardRanking, BoardsDeclared, DeclareBoardsRequest, ReportScoreRequest, ReportedScore,
     declare_boards, load_board_ranking, load_game_rankings, report_score,
 };
+use crate::rate_limit::lock;
 use crate::rate_limit::{AccountRateLimits, GameRateLimits};
 use crate::relay::RelayRegistry;
 use crate::relay_http::{
@@ -499,6 +502,9 @@ pub async fn start_play(
         .await?
         .ok_or_else(not_signed_in_error)?;
     let game = published_game(&state.pool, slug).await?;
+    lock(&state.limits.play_per_account)
+        .check_and_record(&account.id.to_string(), state.limits.now_secs())
+        .map_err(|retry| too_many_attempts_error("play", retry))?;
     let issued = issue_play_token(&state.pool, account.id, game.id).await?;
     let viewer = PageViewer {
         csrf_token: context.csrf.value.clone(),
@@ -1036,6 +1042,7 @@ async fn build_file(
     context: RequestContext,
     Path(path): Path<String>,
     uri: Uri,
+    headers: HeaderMap,
 ) -> Response {
     // A game server connected to the relay says where it is; its file on disk, if any, is the fallback.
     if let Some(folder) = path.strip_suffix(&format!("/{SERVER_OFFER_FILE_NAME}"))
@@ -1056,12 +1063,24 @@ async fn build_file(
     let Some((file, content_type)) = file else {
         return not_found(State(state), context, uri).await;
     };
-    match tokio::fs::read(&file).await {
-        Ok(bytes) => {
+    let accepted = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    match read_build_file(&file, accepted).await {
+        Ok((bytes, encoding)) => {
             let mut response = ([(header::CONTENT_TYPE, content_type)], bytes).into_response();
             response
                 .headers_mut()
                 .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+            response
+                .headers_mut()
+                .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            if let Some(encoding) = encoding {
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+            }
             if crate::game_builds::is_never_cached(&file) {
                 response
                     .headers_mut()
@@ -1071,6 +1090,24 @@ async fn build_file(
         }
         Err(_) => not_found(State(state), context, uri).await,
     }
+}
+
+/// The bytes to send for `file`: its best compressed copy the browser accepts (with its `Content-Encoding`), else the
+/// file itself. A copy without its file is never sent.
+async fn read_build_file(
+    file: &std::path::Path,
+    accept_encoding: &str,
+) -> std::io::Result<(Vec<u8>, Option<&'static str>)> {
+    if tokio::fs::metadata(file).await?.is_file() {
+        for (encoding, suffix) in COMPRESSED_COPIES {
+            if accepts_encoding(accept_encoding, encoding)
+                && let Ok(bytes) = tokio::fs::read(compressed_copy(file, suffix)).await
+            {
+                return Ok((bytes, Some(encoding)));
+            }
+        }
+    }
+    Ok((tokio::fs::read(file).await?, None))
 }
 
 /// Body of `POST /api/v1/game/verify-token`.

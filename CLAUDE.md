@@ -464,12 +464,17 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   loaded page stays valid. `GET /builds/<folder>/retreat-server.json` answers it while a server of that build's game
   is connected (newest wins), else the file on disk (the Rust arena's port and certificate hash, unchanged).
 - **Offers need a signed-in session** (a junk offer costs a join slot) and are limited per account
-  (`RELAY_PER_ACCOUNT` 60/min), per server (16 waiting, 2 of them per account, 10 s each) and per game (64 servers). Busy or not connected
+  (`RELAY_PER_ACCOUNT` 10/min), per server (16 waiting, 2 of them per account, 10 s each) and per game (64 servers). Busy or not connected
   is 503 with `Retry-After: 1`; the engine's client retries.
 - **Revocation** is seen at the next offer or ping (20 s): the owner's command runs in another process.
 - **One instance:** the registry is in memory. With several site processes the socket and the page's request must
   reach the same one.
 - Dependencies: axum's `ws` feature; `tokio-tungstenite` and `futures-util` for tests only (both already under axum).
+
+## Decisions (agent, C++ builds, 2026-12-16, engine migration task A2)
+
+- **Compressed build copies.** `GET /builds/<file>` sends `<file>.br` or `<file>.gz` (written by the engine's web build) with `Content-Encoding`, the file's own type and `Vary: Accept-Encoding` when the browser accepts it, else the file; the site compresses nothing. A copy is never served by its own name, nor without its file (`game_builds::COMPRESSED_COPIES`).
+- **A C++ build installs like the Rust one:** its `index.html`, `.js`, `.wasm`, `asset_cache.js`, `assets/` and the copies go into `<RETREAT_BUILDS_DIR>/<game>/`; there is no upload API. Its offer is the relay's `{"server_id"}` (above).
 
 ## Decisions (approved by the user, 2026-12-09)
 
@@ -492,6 +497,14 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
 - **Visual identity (user, 2026-12-09):** minimalist, simple, modern, like Steam; dark purple backgrounds with white
   text; placeholder text logo. Details and starting color values: `../WEBSITE_SPEC.md` section 4a. All colors, spacing
   and the logo live in one design-token file; pages never use raw values.
+
+## Decisions (agent, security review of the relay and login flow, 2026-12-16)
+
+- Relayed offers: 10 a minute per account (was 60). Each accepted offer can hold one of the game server's 64
+  connection slots until its join times out (about 60 s). Several accounts together can still fill a server;
+  requiring an unspent play token on the offer is the next step if that happens (not done: it changes the client).
+- Play presses: 30 a minute per account (each stores a `play_token` row).
+- Token verify: the server key is checked before the limit, which counts per game. Unknown keys add no entry.
 
 ## Still open (the user must decide before they are needed)
 
