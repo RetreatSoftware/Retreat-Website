@@ -36,12 +36,12 @@ Scope for now is ROADMAP steps 5 and 6: test balances only, no real currency.
   - `migrations/`: one `.sql` file per schema change, `<YYYYMMDDNNNNNN>_<what>.sql`; never edit an applied one.
   - `tests/site/main.rs`: the one integration-test binary; one file per area.
 - `scripts/verify/`: `all.mjs` (THE gate list), `engine_runner.mjs` (pins the engine's check runner), `*.cmds` scripts.
-- `.github/workflows/ci.yml`: fmt, clippy, tests on push.
+- `.github/workflows/ci.yml`: the tests on push.
 
 ## Commands
 
-- `node scripts/verify/all.mjs --fast [--verify home]` while working; the full check runs through the check queue:
-  `node ../Retreat-Engine-3D/scripts/checks/queue_submit.mjs --risk <low|medium|high> --wait` (level: root `CLAUDE.md`, "When to run which checks") after committing.
+- `node scripts/verify/all.mjs --fast [--verify home]` while working (the automated tests; nothing else is a check). Finished:
+  `node ../Retreat-Engine-3D/scripts/checks/queue_submit.mjs --wait` (root `CLAUDE.md`, "When to run which checks") after committing.
 - `target/debug/retreat_site run-script scripts/verify/<name>.cmds`: a script against a throwaway database and a live
   local server; PNGs in `target/snapshots/<name>.png` (open them).
 - `target/debug/retreat_site serve` (needs `RETREAT_DATABASE_URL`; `RETREAT_BIND`, default `127.0.0.1:8080`).

@@ -3,7 +3,7 @@
 // CLAUDE.md points here instead of repeating it). The runner is the engine's shared
 // `scripts/checks/run_checks.mjs`, pinned and fetched by `engine_runner.mjs`; its header lists every option.
 //
-//   node scripts/verify/all.mjs                          the full check (the check queue runs it)
+//   node scripts/verify/all.mjs                          the automated tests (the check queue runs it)
 //   node scripts/verify/all.mjs --fast [--verify home] [-- <cargo test args>]   while working
 //   node scripts/verify/all.mjs --list                   the plan
 //
